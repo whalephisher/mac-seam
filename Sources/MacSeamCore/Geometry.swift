@@ -252,7 +252,6 @@ public struct PointerEngine {
         let vi = displays[i].virtualFrame
         let (vloI, vhiI) = edge.alongRange(vi)
         let v = min(max(a + offset(i, edge), vloI), vhiI)
-        let (rloI, rhiI) = edge.alongRange(displays[i].frame)
         var wide: (Int, CGFloat)?
 
         for j in displays.indices where j != i {
@@ -267,14 +266,60 @@ public struct PointerEngine {
             case .aligned:
                 if covers { return (j, min(max(v - offset(j, edge), rloJ), rhiJ)) }
             case .proportional:
-                let f = rhiI > rloI ? min(max((a - rloI) / (rhiI - rloI), 0), 1) : 0
-                let landing = (j, rloJ + f * (rhiJ - rloJ))
+                guard let landing = proportionalLanding(from: i, edge: edge, realAlong: a) else { continue }
                 if covers { return landing }
                 // The whole edge belongs to a proportional link, even the part not facing the other display.
                 if wide == nil { wide = landing }
             }
         }
         return wide
+    }
+
+    /// Proportional links across one seam form a group: all displays on one side of the seam, taken together end
+    /// to end, map onto all displays on the other side. A laptop under two monitors then spans both of them, and
+    /// coming back down from either monitor returns to the same spot on the laptop.
+    private func proportionalLanding(from i: Int, edge: Edge, realAlong a: CGFloat) -> (Int, CGFloat)? {
+        let tol = Self.adjacencyTolerance
+        let line = edge.cross(displays[i].virtualFrame)
+        func onLine(_ k: Int, _ e: Edge) -> Bool { abs(e.cross(displays[k].virtualFrame) - line) <= tol }
+        func linked(_ k: Int, _ j: Int) -> Bool {
+            guard config.links[LinkKey(k, j)] == .proportional else { return false }
+            let (lo1, hi1) = edge.alongRange(displays[k].virtualFrame)
+            let (lo2, hi2) = edge.alongRange(displays[j].virtualFrame)
+            return min(hi1, hi2) - max(lo1, lo2) > tol
+        }
+
+        var near = [i], far: [Int] = []
+        var changed = true
+        while changed {
+            changed = false
+            for j in displays.indices where !near.contains(j) && !far.contains(j) && onLine(j, edge.opposite) && near.contains(where: { linked($0, j) }) {
+                far.append(j)
+                changed = true
+            }
+            for k in displays.indices where !near.contains(k) && !far.contains(k) && onLine(k, edge) && far.contains(where: { linked(k, $0) }) {
+                near.append(k)
+                changed = true
+            }
+        }
+        guard !far.isEmpty else { return nil }
+
+        // Positions in the virtual arrangement without boundary extensions: where the user put each display.
+        func base(_ k: Int) -> (lo: CGFloat, hi: CGFloat) {
+            let (lo, hi) = edge.alongRange(displays[k].frame)
+            return (lo + offset(k, edge), hi + offset(k, edge))
+        }
+        func span(_ group: [Int]) -> (lo: CGFloat, hi: CGFloat) {
+            (group.map { base($0).lo }.min()!, group.map { base($0).hi }.max()!)
+        }
+        func distance(_ b: CGFloat, _ k: Int) -> CGFloat { max(base(k).lo - b, 0, b - base(k).hi) }
+
+        let n = span(near), f = span(far)
+        let t = n.hi > n.lo ? min(max((a + offset(i, edge) - n.lo) / (n.hi - n.lo), 0), 1) : 0
+        let b = f.lo + t * (f.hi - f.lo)
+        let j = far.min { distance(b, $0) < distance(b, $1) }!
+        let (rlo, rhi) = edge.alongRange(displays[j].frame)
+        return (j, min(max(b - offset(j, edge), rlo), rhi))
     }
 
     private func offset(_ i: Int, _ edge: Edge) -> CGFloat {

@@ -259,9 +259,10 @@ struct ArrangementEditor: View {
         }
         .buttonStyle(.plain)
         .position(center)
-        .help(mapping == .aligned
+        .help((mapping == .aligned
             ? "\(a.name) and \(b.name): keeps your position across the edge and slides to the nearest point. Click for Proportional."
             : "\(a.name) and \(b.name): the whole edge maps onto the whole edge. Click for Aligned.")
+            + (model.linkIsAutomatic(a, b) ? " (Chosen automatically.)" : ""))
         .accessibilityLabel("\(a.name) to \(b.name) link, \(title). Press to switch.")
     }
 
@@ -347,10 +348,7 @@ struct ArrangementEditor: View {
 
     private func resetSelected() {
         guard let i = selectedIndex else { return }
-        var draft = saved
-        draft.insets[i] = .zero
-        draft.offsets[i] = .zero
-        save(draft)
+        model.resetDisplay(displays[i])
     }
 }
 

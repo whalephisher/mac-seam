@@ -117,18 +117,44 @@ final class AppModel: ObservableObject {
         [a.uuid, b.uuid].sorted().joined(separator: "|")
     }
 
+    /// Where the user put the display in the virtual arrangement, without boundary extensions.
+    private func baseFrame(for display: DisplayInfo) -> CGRect {
+        let o = offset(for: display)
+        return display.frame.offsetBy(dx: o.dx, dy: o.dy)
+    }
+
+    /// The user's choice for the link, or the automatic one when they haven't picked.
     func linkMapping(_ a: DisplayInfo, _ b: DisplayInfo) -> LinkMapping {
-        settings.profiles[configKey]?.links?[linkKey(a, b)] ?? .aligned
+        settings.profiles[configKey]?.links?[linkKey(a, b)]
+            ?? BoundaryEditing.automaticMapping(baseFrame(for: a), baseFrame(for: b))
+    }
+
+    func linkIsAutomatic(_ a: DisplayInfo, _ b: DisplayInfo) -> Bool {
+        settings.profiles[configKey]?.links?[linkKey(a, b)] == nil
     }
 
     func setLinkMapping(_ mapping: LinkMapping, _ a: DisplayInfo, _ b: DisplayInfo) {
         var s = settings
         let before = s.profiles[configKey, default: Profile()]
         var links = before.links ?? [:]
-        if mapping == .aligned { links[linkKey(a, b)] = nil } else { links[linkKey(a, b)] = mapping }
+        let automatic = BoundaryEditing.automaticMapping(baseFrame(for: a), baseFrame(for: b))
+        links[linkKey(a, b)] = mapping == automatic ? nil : mapping
         s.profiles[configKey, default: Profile()].links = links.isEmpty ? nil : links
         if s.profiles[configKey] != before { previousProfile[configKey] = before }
-        if !links.isEmpty { s.boundariesEnabled = true }
+        s.boundariesEnabled = true
+        settings = s
+    }
+
+    /// Puts one display back where macOS has it, with no extensions and automatic links.
+    func resetDisplay(_ display: DisplayInfo) {
+        var s = settings
+        let before = s.profiles[configKey, default: Profile()]
+        s.profiles[configKey, default: Profile()].insets[display.uuid] = nil
+        s.profiles[configKey, default: Profile()].offsets?[display.uuid] = nil
+        if s.profiles[configKey]?.offsets?.isEmpty == true { s.profiles[configKey]?.offsets = nil }
+        let links = (before.links ?? [:]).filter { !$0.key.split(separator: "|").contains(Substring(display.uuid)) }
+        s.profiles[configKey, default: Profile()].links = links.isEmpty ? nil : links
+        if s.profiles[configKey] != before { previousProfile[configKey] = before }
         settings = s
     }
 
@@ -264,8 +290,17 @@ final class AppModel: ObservableObject {
     private func makeTapConfig() -> TapConfig? {
         guard displays.count > 1 else { return nil }
 
+        var links: [LinkKey: LinkMapping] = [:]
+        for i in displays.indices {
+            for j in displays.indices where j > i {
+                let mapping = linkMapping(displays[i], displays[j])
+                if mapping != .aligned { links[LinkKey(i, j)] = mapping }
+            }
+        }
+
         // An invalid arrangement (overlapping or disconnected displays) falls back to the macOS arrangement.
-        let ownCrossings = settings.boundariesEnabled && hasCustomLayout && layoutIsValid
+        // Without a custom layout or a proportional link, macOS already crosses edges exactly as Aligned would.
+        let ownCrossings = settings.boundariesEnabled && layoutIsValid && (hasCustomLayout || !links.isEmpty)
         let geometries = displays.map { d in
             ownCrossings
                 ? DisplayGeometry(id: d.id, frame: d.frame, virtualFrame: virtualFrame(for: d), virtualOffset: offset(for: d))
@@ -277,17 +312,7 @@ final class AppModel: ObservableObject {
             dockGuard = DockGuardConfig(displayIndex: index, edge: DockController.edge())
         }
 
-        var links: [LinkKey: LinkMapping] = [:]
-        if ownCrossings {
-            for i in displays.indices {
-                for j in displays.indices where j > i {
-                    let mapping = linkMapping(displays[i], displays[j])
-                    if mapping != .aligned { links[LinkKey(i, j)] = mapping }
-                }
-            }
-        }
-
-        let engine = EngineConfig(displays: geometries, ownCrossings: ownCrossings, links: links, dock: dockGuard)
+        let engine = EngineConfig(displays: geometries, ownCrossings: ownCrossings, links: ownCrossings ? links : [:], dock: dockGuard)
         return engine.isIdle ? nil : TapConfig(engine: engine)
     }
 

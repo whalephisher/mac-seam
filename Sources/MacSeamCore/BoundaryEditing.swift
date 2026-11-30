@@ -59,6 +59,27 @@ public struct Seam: Equatable, Sendable {
 
 /// Pure helpers behind the arrangement editor.
 public enum BoundaryEditing {
+    /// The mapping a link gets unless the user picks one, from where the two displays sit (real frames moved by
+    /// their offsets, without boundary extensions).
+    ///
+    /// Displays that really touch along edges of clearly different lengths, like a laptop under a bigger monitor,
+    /// are proportional: centre meets centre and corner meets corner, wherever the laptop sits in the
+    /// arrangement. Equal edges stay aligned, which keeps any deliberate offset between two similar monitors.
+    /// Links that only exist because a boundary was stretched stay aligned too, so the cursor arrives at the
+    /// nearest point instead of jumping along the edge.
+    public static func automaticMapping(_ a: CGRect, _ b: CGRect) -> LinkMapping {
+        var lengths: (CGFloat, CGFloat)?
+        if abs(a.maxX - b.minX) <= tolerance || abs(b.maxX - a.minX) <= tolerance,
+           min(a.maxY, b.maxY) - max(a.minY, b.minY) > tolerance {
+            lengths = (a.height, b.height)
+        } else if abs(a.maxY - b.minY) <= tolerance || abs(b.maxY - a.minY) <= tolerance,
+                  min(a.maxX, b.maxX) - max(a.minX, b.minX) > tolerance {
+            lengths = (a.width, b.width)
+        }
+        guard let (la, lb) = lengths else { return .aligned }
+        return abs(la - lb) > 0.05 * max(la, lb) ? .proportional : .aligned
+    }
+
     /// Every pair of displays whose virtual rectangles share a stretch of edge.
     public static func seams(_ frames: [CGRect]) -> [Seam] {
         var result: [Seam] = []

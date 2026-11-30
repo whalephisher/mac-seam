@@ -108,7 +108,7 @@ struct SettingsView: View {
                 get: { model.settings.boundariesEnabled },
                 set: { model.setBoundaries($0) }
             ))
-            Text("Each link between two displays is either Aligned (keeps your position, slides to the nearest point where a boundary was stretched) or Proportional (the whole edge maps onto the whole edge). Aligned is the default.")
+            Text("Each link between two displays is either Aligned (keeps your position, slides to the nearest point where a boundary was stretched) or Proportional (the whole edge maps onto the whole edge, centre to centre). A laptop next to a bigger monitor is Proportional automatically, displays with equal edges are Aligned. Click the label in the editor to change it.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 

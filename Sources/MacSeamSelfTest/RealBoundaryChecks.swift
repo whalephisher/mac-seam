@@ -37,7 +37,15 @@ func runRealBoundaryChecks() -> Bool {
     let tap = PointerTap()
     guard tap.start() else { print("cannot create event tap"); return false }
     defer { tap.stop() }
-    let live = TapConfig(engine: EngineConfig(displays: geometries, ownCrossings: true, links: [LinkKey(mb, lg): .proportional]))
+    // Links as the app picks them when the user hasn't chosen: this should make built-in and LG proportional.
+    var links: [LinkKey: LinkMapping] = [:]
+    for i in frames.indices {
+        for j in frames.indices where j > i && BoundaryEditing.automaticMapping(frames[i], frames[j]) == .proportional {
+            links[LinkKey(i, j)] = .proportional
+        }
+    }
+    print("automatic proportional links: \(links.keys.map { "\($0.a)-\($0.b)" })")
+    let live = TapConfig(engine: EngineConfig(displays: geometries, ownCrossings: true, links: links))
     tap.setConfig(live)
 
     let saved = CGEvent(source: nil)!.location

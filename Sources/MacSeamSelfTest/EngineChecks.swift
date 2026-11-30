@@ -266,6 +266,53 @@ func runEngineChecks() -> Bool {
         check(odMB?.isVertical == true && odMB.map { abs($0.center.y - 491) < 0.5 } == true, "Odyssey/MacBook seam \(String(describing: odMB))")
     }
 
+    test("automatic mapping: proportional only where it helps") {
+        let auto = BoundaryEditing.automaticMapping
+        check(auto(lg.frame, mb.frame) == .proportional, "14-inch MacBook under the LG")
+        check(auto(lg.frame, ody) == .aligned, "two equal monitors side by side")
+        check(auto(mb.frame, ody) == .aligned, "corner contact only (link exists through a stretched boundary)")
+        let mb16 = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+        check(auto(CGRect(x: -832, y: -1440, width: 2560, height: 1440), mb16) == .proportional, "16-inch MacBook under the LG")
+        check(auto(CGRect(x: 0, y: 0, width: 2560, height: 1440), CGRect(x: 2560, y: 200, width: 2560, height: 1440)) == .aligned, "equal monitors with a deliberate offset")
+        check(auto(CGRect(x: 0, y: 0, width: 2560, height: 1440), CGRect(x: 2560, y: 0, width: 1920, height: 1080)) == .proportional, "different-size monitors side by side")
+        check(auto(CGRect(x: 0, y: 0, width: 100, height: 100), CGRect(x: 500, y: 500, width: 100, height: 100)) == .aligned, "not touching")
+    }
+
+    test("16-inch MacBook under the LG: centre to centre, corner to corner") {
+        let lg16 = DisplayGeometry(id: 1, frame: CGRect(x: -832, y: -1440, width: 2560, height: 1440))
+        let m16 = DisplayGeometry(id: 2, frame: CGRect(x: 0, y: 0, width: 1728, height: 1117))
+        let e = PointerEngine(config: EngineConfig(displays: [lg16, m16], ownCrossings: true, links: [LinkKey(0, 1): .proportional]))
+        expectPlace(e.resolve(from: 1, proposed: CGPoint(x: 864, y: -1)), index: 0, x: 448)
+        expectPlace(e.resolve(from: 1, proposed: CGPoint(x: 0, y: -1)), index: 0, x: -832)
+        expectPlace(e.resolve(from: 1, proposed: CGPoint(x: 1728, y: -1)), index: 0, x: 1728)
+        expectPlace(e.resolve(from: 0, proposed: CGPoint(x: 448, y: 1)), index: 1, x: 864)
+        expectPlace(e.resolve(from: 0, proposed: CGPoint(x: -832, y: 1)), index: 1, x: 0)
+    }
+
+    test("laptop centred under two monitors spans both of them") {
+        let a = DisplayGeometry(id: 1, frame: CGRect(x: 0, y: 0, width: 2560, height: 1440))
+        let b = DisplayGeometry(id: 2, frame: CGRect(x: 2560, y: 0, width: 2560, height: 1440))
+        let l = DisplayGeometry(id: 3, frame: CGRect(x: 1804, y: 1440, width: 1512, height: 982))
+        let e = PointerEngine(config: EngineConfig(displays: [a, b, l], ownCrossings: true,
+                                                   links: [LinkKey(0, 2): .proportional, LinkKey(1, 2): .proportional]))
+        expectPlace(e.resolve(from: 2, proposed: CGPoint(x: 1804 + 378, y: 1439)), index: 0, x: 1280)
+        expectPlace(e.resolve(from: 2, proposed: CGPoint(x: 1804 + 1134, y: 1439)), index: 1, x: 3840)
+        expectPlace(e.resolve(from: 0, proposed: CGPoint(x: 1280, y: 1441)), index: 2, x: 1804 + 378)
+        expectPlace(e.resolve(from: 1, proposed: CGPoint(x: 3840, y: 1441)), index: 2, x: 1804 + 1134)
+        expectPlace(e.resolve(from: 0, proposed: CGPoint(x: 10, y: 1441)), index: 2, x: 1804 + 10.0 / 5120 * 1512)
+        // The monitors still cross to each other exactly.
+        expectPlace(e.resolve(from: 0, proposed: CGPoint(x: 2562, y: 700)), index: 1, x: 2562, y: 700)
+    }
+
+    test("14-inch layout with automatic links behaves as before") {
+        let auto: [LinkKey: LinkMapping] = [LinkKey(0, 2): BoundaryEditing.automaticMapping(lg.frame, mb.frame),
+                                            LinkKey(0, 1): BoundaryEditing.automaticMapping(lg.frame, ody)]
+        let e = authorLayout(links: auto.filter { $0.value != .aligned })
+        expectPlace(e.resolve(from: 2, proposed: CGPoint(x: 756, y: -2)), index: 0, x: 232)
+        expectPlace(e.resolve(from: 0, proposed: CGPoint(x: 1514, y: -700)), index: 1, y: -700)
+        expectPlace(e.resolve(from: 2, proposed: CGPoint(x: 1514, y: 300)), index: 1, y: 0)
+    }
+
     test("layout validity") {
         check(BoundaryEditing.isValid(frames), "generic layout is valid")
         check(BoundaryEditing.isValid([lg.frame, CGRect(x: 1512, y: -1440, width: 2560, height: 2422), mb.frame]), "author layout is valid")
