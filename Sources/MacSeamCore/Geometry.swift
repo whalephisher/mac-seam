@@ -62,11 +62,34 @@ public struct DockGuardConfig: Equatable, Sendable {
     }
 }
 
+/// How the cursor's position along an edge is carried across a link between two displays.
+public enum LinkMapping: String, Codable, CaseIterable, Sendable {
+    /// Keep the position (in the virtual arrangement) and slide to the nearest real point of the destination.
+    /// Displays that really line up behave like one monitor. Where they don't overlap, you arrive at the
+    /// nearest corner instead of jumping along the edge.
+    case aligned
+    /// The whole edge of one display maps onto the whole edge of the other, by fraction. A small display in
+    /// front of a big one then feels like a scaled copy of it, wherever the two sit in the arrangement.
+    case proportional
+}
+
+/// An unordered pair of display indices.
+public struct LinkKey: Hashable, Sendable {
+    public let a: Int
+    public let b: Int
+    public init(_ x: Int, _ y: Int) {
+        a = min(x, y)
+        b = max(x, y)
+    }
+}
+
 public struct EngineConfig: Sendable {
     public var displays: [DisplayGeometry]
     /// When true the engine decides every display crossing using the virtual frames. When false it leaves crossings
     /// to macOS and only applies the Dock guard.
     public var ownCrossings: Bool
+    /// Mapping per linked pair of displays. Pairs not listed are `.aligned`.
+    public var links: [LinkKey: LinkMapping]
     /// Display the Dock is locked to, and which screen edge the Dock lives on. nil disables the guard.
     public var dock: DockGuardConfig?
     /// How far (points) the cursor is kept from the Dock edge on displays that must not receive the Dock.
@@ -77,12 +100,14 @@ public struct EngineConfig: Sendable {
     public init(
         displays: [DisplayGeometry],
         ownCrossings: Bool = false,
+        links: [LinkKey: LinkMapping] = [:],
         dock: DockGuardConfig? = nil,
         guardBand: CGFloat = 3,
         cornerZone: CGFloat = 6
     ) {
         self.displays = displays
         self.ownCrossings = ownCrossings
+        self.links = links
         self.dock = dock
         self.guardBand = guardBand
         self.cornerZone = cornerZone
@@ -209,13 +234,8 @@ public struct PointerEngine {
 
     /// The display on the other side of `edge` at real position `a`, and the real position to land at on it.
     ///
-    /// Positions are compared in the virtual arrangement, where each display sits at its real position plus its
-    /// offset. The landing spot follows three rules:
-    ///  1. Where the two displays really overlap, the position is kept exactly. Two monitors that are aligned
-    ///     behave like one monitor, no matter how far either boundary was stretched.
-    ///  2. Where a boundary was stretched past the real display, the cursor slides to the nearest real point.
-    ///  3. If the two displays have no real overlap at all (a laptop linked to a monitor diagonally above it),
-    ///     the shared stretch of edge is mapped linearly onto the whole edge of the destination.
+    /// Which display is decided in the virtual arrangement (each display at its real position plus its offset,
+    /// extended by its insets). Where you land depends on the link's mapping, see `LinkMapping`.
     func neighbor(of i: Int, edge: Edge, realAlong a: CGFloat) -> (Int, CGFloat)? {
         let tol = Self.adjacencyTolerance
         guard config.ownCrossings else {
@@ -229,32 +249,32 @@ public struct PointerEngine {
             return nil
         }
 
-        let shiftI = offset(i, edge)
-        let (vloI, vhiI) = edge.alongRange(displays[i].virtualFrame)
-        let v = min(max(a + shiftI, vloI), vhiI)
-        let (bloI, bhiI) = edge.alongRange(displays[i].frame.offsetBy(dx: displays[i].virtualOffset.dx, dy: displays[i].virtualOffset.dy))
+        let vi = displays[i].virtualFrame
+        let (vloI, vhiI) = edge.alongRange(vi)
+        let v = min(max(a + offset(i, edge), vloI), vhiI)
+        let (rloI, rhiI) = edge.alongRange(displays[i].frame)
+        var wide: (Int, CGFloat)?
 
         for j in displays.indices where j != i {
             let vj = displays[j].virtualFrame
-            guard abs(edge.cross(displays[i].virtualFrame) - edge.opposite.cross(vj)) <= tol else { continue }
+            guard abs(edge.cross(vi) - edge.opposite.cross(vj)) <= tol else { continue }
             let (vloJ, vhiJ) = edge.alongRange(vj)
-            guard v >= vloJ - tol, v <= vhiJ + tol else { continue }
-
-            let shiftJ = offset(j, edge)
+            guard min(vhiI, vhiJ) - max(vloI, vloJ) > tol else { continue }
             let (rloJ, rhiJ) = edge.alongRange(displays[j].frame)
-            let (bloJ, bhiJ) = (rloJ + shiftJ, rhiJ + shiftJ)
+            let covers = v >= vloJ - tol && v <= vhiJ + tol
 
-            let overlap = min(bhiI, bhiJ) - max(bloI, bloJ)
-            if overlap > tol {
-                // Displays really overlap: exact position, or slide to the nearest real point past the overlap.
-                return (j, min(max(v - shiftJ, rloJ), rhiJ))
+            switch config.links[LinkKey(i, j)] ?? .aligned {
+            case .aligned:
+                if covers { return (j, min(max(v - offset(j, edge), rloJ), rhiJ)) }
+            case .proportional:
+                let f = rhiI > rloI ? min(max((a - rloI) / (rhiI - rloI), 0), 1) : 0
+                let landing = (j, rloJ + f * (rhiJ - rloJ))
+                if covers { return landing }
+                // The whole edge belongs to a proportional link, even the part not facing the other display.
+                if wide == nil { wide = landing }
             }
-            let lo = max(vloI, vloJ), hi = min(vhiI, vhiJ)
-            guard hi - lo > tol else { return (j, min(max(v - shiftJ, rloJ), rhiJ)) }
-            let t = min(max((v - lo) / (hi - lo), 0), 1)
-            return (j, rloJ + t * (rhiJ - rloJ))
         }
-        return nil
+        return wide
     }
 
     private func offset(_ i: Int, _ edge: Edge) -> CGFloat {

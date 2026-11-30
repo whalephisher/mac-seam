@@ -47,8 +47,40 @@ public struct Insets: Codable, Equatable, Sendable {
     }
 }
 
+/// A place where two displays touch in the virtual arrangement.
+public struct Seam: Equatable, Sendable {
+    public let a: Int
+    public let b: Int
+    /// Middle of the shared stretch of edge, in virtual coordinates.
+    public let center: CGPoint
+    /// True when the displays sit side by side (the shared edge is vertical).
+    public let isVertical: Bool
+}
+
 /// Pure helpers behind the arrangement editor.
 public enum BoundaryEditing {
+    /// Every pair of displays whose virtual rectangles share a stretch of edge.
+    public static func seams(_ frames: [CGRect]) -> [Seam] {
+        var result: [Seam] = []
+        for i in frames.indices {
+            for j in frames.indices where j > i {
+                let f = frames[i], g = frames[j]
+                for (fi, gj) in [(f, g), (g, f)] {
+                    // fi is left of or above gj.
+                    if abs(fi.maxX - gj.minX) <= tolerance {
+                        let lo = max(fi.minY, gj.minY), hi = min(fi.maxY, gj.maxY)
+                        if hi - lo > tolerance { result.append(Seam(a: i, b: j, center: CGPoint(x: fi.maxX, y: (lo + hi) / 2), isVertical: true)) }
+                    }
+                    if abs(fi.maxY - gj.minY) <= tolerance {
+                        let lo = max(fi.minX, gj.minX), hi = min(fi.maxX, gj.maxX)
+                        if hi - lo > tolerance { result.append(Seam(a: i, b: j, center: CGPoint(x: (lo + hi) / 2, y: fi.maxY), isVertical: false)) }
+                    }
+                }
+            }
+        }
+        return result
+    }
+
     private static let tolerance: CGFloat = 0.5
 
     /// Insets after the user drags `edge` of display `i` to the global coordinate `value`.

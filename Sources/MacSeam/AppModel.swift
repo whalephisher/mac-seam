@@ -110,7 +110,26 @@ final class AppModel: ObservableObject {
     }
 
     var hasCustomLayout: Bool {
-        displays.contains { !insets(for: $0).isZero || offset(for: $0) != .zero }
+        displays.contains { !insets(for: $0).isZero || offset(for: $0) != .zero } || !(settings.profiles[configKey]?.links ?? [:]).isEmpty
+    }
+
+    private func linkKey(_ a: DisplayInfo, _ b: DisplayInfo) -> String {
+        [a.uuid, b.uuid].sorted().joined(separator: "|")
+    }
+
+    func linkMapping(_ a: DisplayInfo, _ b: DisplayInfo) -> LinkMapping {
+        settings.profiles[configKey]?.links?[linkKey(a, b)] ?? .aligned
+    }
+
+    func setLinkMapping(_ mapping: LinkMapping, _ a: DisplayInfo, _ b: DisplayInfo) {
+        var s = settings
+        let before = s.profiles[configKey, default: Profile()]
+        var links = before.links ?? [:]
+        if mapping == .aligned { links[linkKey(a, b)] = nil } else { links[linkKey(a, b)] = mapping }
+        s.profiles[configKey, default: Profile()].links = links.isEmpty ? nil : links
+        if s.profiles[configKey] != before { previousProfile[configKey] = before }
+        if !links.isEmpty { s.boundariesEnabled = true }
+        settings = s
     }
 
     var layoutIsValid: Bool {
@@ -145,8 +164,19 @@ final class AppModel: ObservableObject {
         var s = settings
         s.profiles[configKey, default: Profile()].insets = before.insets
         s.profiles[configKey, default: Profile()].offsets = before.offsets
+        s.profiles[configKey, default: Profile()].links = before.links
         settings = s
         previousProfile[configKey] = nil
+    }
+
+    func resetLayout() {
+        var s = settings
+        let before = s.profiles[configKey, default: Profile()]
+        s.profiles[configKey, default: Profile()].insets = [:]
+        s.profiles[configKey, default: Profile()].offsets = nil
+        s.profiles[configKey, default: Profile()].links = nil
+        if s.profiles[configKey] != before { previousProfile[configKey] = before }
+        settings = s
     }
 
     func setLayout(insets: [String: Insets], offsets: [String: CGVector]) {
@@ -247,7 +277,17 @@ final class AppModel: ObservableObject {
             dockGuard = DockGuardConfig(displayIndex: index, edge: DockController.edge())
         }
 
-        let engine = EngineConfig(displays: geometries, ownCrossings: ownCrossings, dock: dockGuard)
+        var links: [LinkKey: LinkMapping] = [:]
+        if ownCrossings {
+            for i in displays.indices {
+                for j in displays.indices where j > i {
+                    let mapping = linkMapping(displays[i], displays[j])
+                    if mapping != .aligned { links[LinkKey(i, j)] = mapping }
+                }
+            }
+        }
+
+        let engine = EngineConfig(displays: geometries, ownCrossings: ownCrossings, links: links, dock: dockGuard)
         return engine.isIdle ? nil : TapConfig(engine: engine)
     }
 

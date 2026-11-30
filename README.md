@@ -27,7 +27,7 @@ macOS ties that permission to the app's code signature. Without the dev certific
 swift run MacSeamSelfTest engine   # pure geometry, no permissions
 swift run MacSeamSelfTest live     # real event tap against a fake layout; needs Accessibility for your terminal, don't touch the mouse
 swift run MacSeamSelfTest dock     # real displays: guard holds the Dock, a push moves it (moves your Dock and puts it back)
-swift run MacSeamSelfTest boundaries  # real displays: stretches the built-in display and crosses the seams
+swift run MacSeamSelfTest boundaries  # real displays: needs a built-in display with a monitor above-right of it and a monitor to the left of that one. Uses the stretched layout in memory only, saved settings are not changed
 ```
 
 ## How it works
@@ -35,7 +35,8 @@ swift run MacSeamSelfTest boundaries  # real displays: stretches the built-in di
 One session event tap (on its own thread) rewrites pointer positions near display edges and warps the cursor when it needs to move it.
 
 - **Dock**: macOS moves the Dock when the pointer touches the Dock edge of another display. The tap keeps the pointer 3 pt away from that edge on every display except the locked one. Where another display touches the edge, the way through stays open. To bring the Dock to the chosen display, Mac Seam pushes the pointer against that display's Dock edge once, then puts the pointer back.
-- **Boundaries**: each display gets a virtual rectangle. In the editor you can drag displays to rearrange them and drag edges to extend them, without touching the real macOS arrangement. Displays whose virtual rectangles touch are linked. A layout where displays overlap or some display touches nothing is not applied, so the cursor can't get stranded. Crossing an edge keeps your exact position wherever the two displays really overlap, so aligned monitors behave like one. Where a boundary was stretched past the real display, the cursor slides to the nearest real point. If two displays have no real overlap at all (a laptop linked to a monitor above and beside it), the shared edge is spread linearly across the destination. That last case is one way: the return trip goes to whichever display really sits there.
+- **Boundaries**: each display gets a virtual rectangle. In the editor you can drag displays to rearrange them and drag edges to extend them, without touching the real macOS arrangement. Displays whose virtual rectangles touch are linked. A layout where displays overlap or some display touches nothing is not applied, so the cursor can't get stranded. Each link between two displays has its own mapping, chosen by clicking the label where they meet in the editor. **Aligned** (default) keeps your position, so displays that really line up behave like one monitor, and where a boundary was stretched past the real display you arrive at the nearest real point. **Proportional** maps the whole edge of one display onto the whole edge of the other by fraction, so a small display in front of a big one feels like a scaled copy of it, and every part of the big display's edge can reach the small one.
+- **Editor controls**: **Span Neighboring Displays** stretches the selected display under every neighbor it touches. **Undo** (⌘Z) reverts the last layout edit, including link choices. **Reset Selected** and **Reset All** clear the boundary (and link choices) for one display or for the whole layout.
 - Hold Control and Option to bypass everything. Pause from the menu bar for 15 minutes, an hour, or until resumed.
 
 Settings are saved per set of connected displays, so a laptop-only setup and a desk setup don't overwrite each other.

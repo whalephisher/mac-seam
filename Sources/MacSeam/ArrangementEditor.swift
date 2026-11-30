@@ -96,10 +96,10 @@ struct ArrangementEditor: View {
                     .disabled(!model.canUndoLayout)
                     .keyboardShortcut("z", modifiers: .command)
                 Spacer()
-                Button("Reset All") { model.setLayout(insets: [:], offsets: [:]) }
+                Button("Reset All") { model.resetLayout() }
                     .disabled(!model.hasCustomLayout)
             }
-            Text("Drag a display to rearrange it. Drag the orange dots of the selected display to extend its virtual boundary. Gray outlines show the macOS arrangement. This only changes where the cursor can cross, not your real display settings.")
+            Text("Drag a display to rearrange it. Drag the orange dots of the selected display to extend its virtual boundary. Gray outlines show the macOS arrangement. Click the label where two displays meet to choose how the cursor lines up when it crosses: Aligned keeps your position, Proportional maps the whole edge onto the whole edge. This only changes where the cursor can cross, not your real display settings.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -151,6 +151,10 @@ struct ArrangementEditor: View {
                 ForEach(MacSeamCore.Edge.allCases, id: \.self) { edge in
                     handle(edge, index: i, virtual: layout.rect(virtuals[i]), layout: layout)
                 }
+            }
+
+            ForEach(Array(BoundaryEditing.seams(virtuals).enumerated()), id: \.offset) { _, seam in
+                seamPill(seam, virtuals: virtuals, layout: layout)
             }
         }
         .coordinateSpace(name: "canvas")
@@ -226,6 +230,39 @@ struct ArrangementEditor: View {
                     .onChanged { drag in resize(index, edge: edge, to: drag.location, layout: layout) }
                     .onEnded { _ in commitDraft() }
             )
+    }
+
+    /// The mapping for the link between two displays, shown where they touch. Click to switch.
+    private func seamPill(_ seam: Seam, virtuals: [CGRect], layout: CanvasLayout) -> some View {
+        let a = displays[seam.a], b = displays[seam.b]
+        let mapping = model.linkMapping(a, b)
+        var center = layout.rect(CGRect(origin: seam.center, size: .zero)).origin
+        // Keep clear of the selected display's drag handles.
+        if let i = selectedIndex {
+            let v = layout.rect(virtuals[i])
+            let handles = [CGPoint(x: v.minX, y: v.midY), CGPoint(x: v.maxX, y: v.midY), CGPoint(x: v.midX, y: v.minY), CGPoint(x: v.midX, y: v.maxY)]
+            if handles.contains(where: { hypot($0.x - center.x, $0.y - center.y) < 34 }) {
+                if seam.isVertical { center.y += 34 } else { center.x += 34 }
+            }
+        }
+        let title = mapping == .aligned ? "Aligned" : "Proportional"
+        return Button {
+            model.setLinkMapping(mapping == .aligned ? .proportional : .aligned, a, b)
+        } label: {
+            Text(title)
+                .font(.system(size: 9, weight: .semibold))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(mapping == .aligned ? Color(nsColor: .windowBackgroundColor) : Color.accentColor))
+                .foregroundStyle(mapping == .aligned ? Color.primary : Color.white)
+                .overlay(Capsule().stroke(Color.secondary.opacity(0.5), lineWidth: 0.5))
+        }
+        .buttonStyle(.plain)
+        .position(center)
+        .help(mapping == .aligned
+            ? "\(a.name) and \(b.name): keeps your position across the edge and slides to the nearest point. Click for Proportional."
+            : "\(a.name) and \(b.name): the whole edge maps onto the whole edge. Click for Aligned.")
+        .accessibilityLabel("\(a.name) to \(b.name) link, \(title). Press to switch.")
     }
 
     // MARK: Editing

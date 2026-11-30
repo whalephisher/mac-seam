@@ -8,6 +8,8 @@ struct Profile: Codable, Equatable {
     var insets: [String: Insets] = [:]
     /// How far each display was moved in the virtual arrangement, keyed by display UUID.
     var offsets: [String: Offset]?
+    /// Non-default link mappings, keyed by "uuid|uuid" (sorted).
+    var links: [String: LinkMapping]?
 }
 
 struct Offset: Codable, Equatable {

@@ -84,7 +84,7 @@ func runLiveChecks() -> Bool {
     push(dx: 0, dy: 3, steps: 25)
     c = cursor()
     expect(c.y > 300, "landed on MacBook", "at \(c)")
-    expect(near(c.x, 340, 6), "no real overlap: linear across the shared edge, x ≈ 340", "x=\(c.x)")
+    expect(near(c.x, 500, 6), "no real overlap: arrives at the nearest point, x ≈ 500", "x=\(c.x)")
 
     print("up from the MacBook goes to M1 where they really overlap (M2 → MacBook is one way)")
     push(dx: 0, dy: -3, steps: 60)

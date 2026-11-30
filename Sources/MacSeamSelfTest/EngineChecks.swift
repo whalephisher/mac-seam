@@ -33,9 +33,9 @@ private let lg = DisplayGeometry(id: 1, frame: CGRect(x: -1048, y: -1440, width:
 private let ody = CGRect(x: 1512, y: -1440, width: 2560, height: 1440)
 private let mb = DisplayGeometry(id: 3, frame: CGRect(x: 0, y: 0, width: 1512, height: 982))
 
-private func authorLayout(stretchOdyssey: Bool = true, dock: DockGuardConfig? = nil) -> PointerEngine {
+private func authorLayout(stretchOdyssey: Bool = true, links: [LinkKey: LinkMapping] = [:], dock: DockGuardConfig? = nil) -> PointerEngine {
     let o = DisplayGeometry(id: 2, frame: ody, virtualFrame: stretchOdyssey ? CGRect(x: 1512, y: -1440, width: 2560, height: 2422) : nil)
-    return PointerEngine(config: EngineConfig(displays: [lg, o, mb], ownCrossings: true, dock: dock))
+    return PointerEngine(config: EngineConfig(displays: [lg, o, mb], ownCrossings: true, links: links, dock: dock))
 }
 
 private func authorChecks() {
@@ -48,12 +48,38 @@ private func authorChecks() {
         }
     }
 
-    test("author: MacBook moves right onto the Odyssey, keeping its relative height") {
+    test("author: MacBook moves right onto the Odyssey's nearest point, never its menu bar") {
         let e = authorLayout()
-        // MacBook y 0...982 spreads over the Odyssey's full height -1440...0.
-        expectPlace(e.resolve(from: 2, proposed: CGPoint(x: 1514, y: 0)), index: 1, x: 1514, y: -1440)
-        expectPlace(e.resolve(from: 2, proposed: CGPoint(x: 1514, y: 982 / 2.0)), index: 1, y: -720)
-        expectPlace(e.resolve(from: 2, proposed: CGPoint(x: 1514, y: 981)), index: 1, y: -1440 + 981.0 / 982 * 1440)
+        // The MacBook's top is level with the Odyssey's bottom, so every height arrives at the bottom corner.
+        for y in [0.0, 100.0, 491.0, 981.0] {
+            expectPlace(e.resolve(from: 2, proposed: CGPoint(x: 1514, y: y)), index: 1, x: 1514, y: 0)
+        }
+    }
+
+    test("author: MacBook and LG proportional, LG and Odyssey aligned, at the same time") {
+        let e = authorLayout(links: [LinkKey(0, 2): .proportional])
+        // MacBook top edge (x 0...1512) <-> LG bottom edge (x -1048...1512), by fraction.
+        expectPlace(e.resolve(from: 2, proposed: CGPoint(x: 0, y: -2)), index: 0, x: -1048, y: -2)
+        expectPlace(e.resolve(from: 2, proposed: CGPoint(x: 756, y: -2)), index: 0, x: 232)
+        expectPlace(e.resolve(from: 2, proposed: CGPoint(x: 1511, y: -2)), index: 0, x: -1048 + 1511.0 / 1512 * 2560)
+        expectPlace(e.resolve(from: 0, proposed: CGPoint(x: 232, y: 2)), index: 2, x: 756, y: 2)
+        // The LG's left part has nothing under it in macOS, but the link still reaches the MacBook.
+        expectPlace(e.resolve(from: 0, proposed: CGPoint(x: -500, y: 2)), index: 2, x: 548.0 / 2560 * 1512)
+        expectPlace(e.resolve(from: 0, proposed: CGPoint(x: -1048, y: 2)), index: 2, x: 0)
+        // Aligned LG <-> Odyssey stays exact.
+        expectPlace(e.resolve(from: 0, proposed: CGPoint(x: 1514, y: -700)), index: 1, x: 1514, y: -700)
+        expectPlace(e.resolve(from: 1, proposed: CGPoint(x: 1510, y: -300)), index: 0, x: 1510, y: -300)
+    }
+
+    test("proportional links round trip") {
+        let e = authorLayout(links: [LinkKey(0, 2): .proportional])
+        for x in stride(from: 10.0, through: 1500.0, by: 245.0) {
+            guard case let .place(_, up) = e.resolve(from: 2, proposed: CGPoint(x: x, y: -1)), up.y < 0,
+                  case let .place(i, down) = e.resolve(from: 0, proposed: CGPoint(x: up.x, y: 1)) else {
+                check(false, "no round trip at x=\(x)"); continue
+            }
+            check(i == 2 && abs(down.x - x) < 0.5, "x \(x) came back as \(down.x)")
+        }
     }
 
     test("author: unchanged macOS behavior elsewhere") {
@@ -75,7 +101,7 @@ private func authorChecks() {
 
     test("author: Dock locked to the MacBook leaves the stretched seams working") {
         let e = authorLayout(dock: DockGuardConfig(displayIndex: 2, edge: .bottom))
-        expectPlace(e.resolve(from: 2, proposed: CGPoint(x: 1514, y: 500)), index: 1, x: 1514, y: -1440 + 500.0 / 982 * 1440)
+        expectPlace(e.resolve(from: 2, proposed: CGPoint(x: 1514, y: 500)), index: 1, x: 1514, y: 0)
         expectPlace(e.resolve(from: 1, proposed: CGPoint(x: 3000, y: -3 + 1)), index: 1, y: -3)
     }
 }
@@ -109,11 +135,17 @@ func runEngineChecks() -> Bool {
         expectPlace(e.resolve(from: 0, proposed: CGPoint(x: 2300, y: 1441)), index: 2, x: 2012)
     }
 
-    test("stretched under a display with no real overlap: linear across the shared edge") {
+    test("stretched under a display with no real overlap: arrive at the nearest point") {
         let e = layout(mbVirtual: wideMB)
-        // M2 (x 2560...5120) and the MacBook (x 500...2012) do not overlap in x.
-        expectPlace(e.resolve(from: 1, proposed: CGPoint(x: 4560, y: 1441)), index: 2, x: 500 + (4560.0 - 2560) / 2560 * 1512, y: 1441)
-        expectPlace(e.resolve(from: 1, proposed: CGPoint(x: 2561, y: 1441)), index: 2, x: 500 + 1.0 / 2560 * 1512)
+        expectPlace(e.resolve(from: 1, proposed: CGPoint(x: 4560, y: 1441)), index: 2, x: 2012, y: 1441)
+        expectPlace(e.resolve(from: 1, proposed: CGPoint(x: 2561, y: 1441)), index: 2, x: 2012)
+    }
+
+    test("proportional link: whole edge to whole edge") {
+        let m = DisplayGeometry(id: 3, frame: mbFrame, virtualFrame: wideMB)
+        let e = PointerEngine(config: EngineConfig(displays: [m1, m2, m], ownCrossings: true, links: [LinkKey(1, 2): .proportional]))
+        expectPlace(e.resolve(from: 1, proposed: CGPoint(x: 2560 + 1280, y: 1441)), index: 2, x: 500 + 756, y: 1441)
+        expectPlace(e.resolve(from: 2, proposed: CGPoint(x: 500 + 756, y: 1439)), index: 0, x: 1256)  // MacBook to M1 is still aligned
     }
 
     test("up from the MacBook goes where it really sits") {
@@ -223,6 +255,15 @@ func runEngineChecks() -> Bool {
         expectPlace(e.resolve(from: 1, proposed: CGPoint(x: 3756, y: 1441)), index: 2, x: 500 + 756)
         expectPlace(e.resolve(from: 0, proposed: CGPoint(x: 900, y: 1441)), index: 0)
         expectPlace(e.resolve(from: 2, proposed: CGPoint(x: 600, y: 1439)), index: 1, x: 3100)
+    }
+
+    test("seams: the editor finds where displays touch") {
+        let seams = BoundaryEditing.seams([lg.frame, CGRect(x: 1512, y: -1440, width: 2560, height: 2422), mb.frame])
+        check(seams.count == 3, "expected 3 seams, got \(seams.count)")
+        let lgMB = seams.first { $0.a == 0 && $0.b == 2 }
+        check(lgMB?.isVertical == false && lgMB.map { abs($0.center.x - 756) < 0.5 && $0.center.y == 0 } == true, "LG/MacBook seam \(String(describing: lgMB))")
+        let odMB = seams.first { $0.a == 1 && $0.b == 2 }
+        check(odMB?.isVertical == true && odMB.map { abs($0.center.y - 491) < 0.5 } == true, "Odyssey/MacBook seam \(String(describing: odMB))")
     }
 
     test("layout validity") {

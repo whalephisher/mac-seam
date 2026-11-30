@@ -108,7 +108,7 @@ struct SettingsView: View {
                 get: { model.settings.boundariesEnabled },
                 set: { model.setBoundaries($0) }
             ))
-            Text("Displays that really line up behave like one monitor. Stretched edges slide to the nearest real point, or spread across the whole edge when the displays don't overlap at all.")
+            Text("Each link between two displays is either Aligned (keeps your position, slides to the nearest point where a boundary was stretched) or Proportional (the whole edge maps onto the whole edge). Aligned is the default.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
