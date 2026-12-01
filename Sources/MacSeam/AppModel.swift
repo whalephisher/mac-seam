@@ -17,16 +17,16 @@ final class AppModel: ObservableObject {
     /// Accessibility looks granted but macOS refused to create the event tap. Happens when the app was rebuilt
     /// and its old permission entry no longer matches.
     @Published private(set) var tapFailed = false
-    @Published private(set) var pausedUntil: Date?
     @Published private(set) var dockHost: DisplayInfo?
     /// Arrangement editor state. Lives here because this toolchain has no SwiftUI @State.
     @Published var selectedDisplayUUID: String?
     @Published var layoutDraft: LayoutDraft?
+    @Published var showBoundaryMappingHelp = false
+    @Published var settingsTab: SettingsTab = .general
     @Published private(set) var launchAtLogin = SMAppService.mainApp.status == .enabled
 
     let tap = PointerTap()
     private lazy var dock = DockController(tap: tap)
-    private var pauseTimer: Timer?
     private var permissionTimer: Timer?
     private var reconfigureWork: DispatchWorkItem?
 
@@ -80,10 +80,8 @@ final class AppModel: ObservableObject {
 
     var configKey: String { Displays.configurationKey(displays) }
 
-    var isPaused: Bool { pausedUntil != nil }
-
     var isActive: Bool {
-        accessibilityGranted && !tapFailed && !isPaused && (settings.dockLockEnabled || settings.boundariesEnabled)
+        accessibilityGranted && !tapFailed && (settings.dockLockEnabled || settings.boundariesEnabled)
     }
 
     /// Display the Dock should stay on, for the connected set of displays.
@@ -215,24 +213,6 @@ final class AppModel: ObservableObject {
         settings = s
     }
 
-    func pause(for interval: TimeInterval?) {
-        pausedUntil = interval.map { Date().addingTimeInterval($0) } ?? .distantFuture
-        pauseTimer?.invalidate()
-        if let interval {
-            pauseTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { [weak self] _ in
-                MainActor.assumeIsolated { self?.resume() }
-            }
-        }
-        apply()
-    }
-
-    func resume() {
-        pauseTimer?.invalidate()
-        pausedUntil = nil
-        apply()
-        summonDockIfNeeded()
-    }
-
     func requestAccessibility() {
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         if !AXIsProcessTrustedWithOptions(options) {
@@ -273,7 +253,7 @@ final class AppModel: ObservableObject {
         accessibilityGranted = AXIsProcessTrusted()
         launchAtLogin = SMAppService.mainApp.status == .enabled
 
-        guard accessibilityGranted, !isPaused, let config = makeTapConfig() else {
+        guard accessibilityGranted, let config = makeTapConfig() else {
             tap.setConfig(nil)
             tap.stop()
             tapFailed = false
@@ -317,7 +297,7 @@ final class AppModel: ObservableObject {
     }
 
     private func summonDockIfNeeded() {
-        guard settings.dockLockEnabled, accessibilityGranted, !isPaused, displays.count > 1, let target = dockTarget else {
+        guard settings.dockLockEnabled, accessibilityGranted, displays.count > 1, let target = dockTarget else {
             refreshDockHost()
             return
         }

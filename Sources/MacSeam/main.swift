@@ -30,10 +30,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             w.title = "Mac Seam"
             w.styleMask = [.titled, .closable, .miniaturizable]
             w.isReleasedWhenClosed = false
-            w.setContentSize(NSSize(width: 580, height: 760))
+            // Stay above normal app windows while open; closes normally via the red button.
+            w.level = .floating
+            w.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+            w.setContentSize(NSSize(width: 580, height: 560))
             w.center()
             window = w
         }
+        window?.level = .floating
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }
