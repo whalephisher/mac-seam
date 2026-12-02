@@ -13,11 +13,14 @@ Needs macOS 13+ and the Accessibility permission. Works offline, no dependencies
 Only the Command Line Tools are needed (no Xcode).
 
 ```sh
-# once: stable self-signed signing identity in its own keychain file
-Scripts/make-dev-cert.sh      
-# builds "build/Mac Seam.app"
-Scripts/build-app.sh          
-open "build/Mac Seam.app"
+# once: stable self-signed signing identity
+Scripts/make-dev-cert.sh
+
+# quit any running copy, rebuild, launch
+Scripts/run-app.sh
+
+# build only (no quit/launch)
+Scripts/build-app.sh
 ```
 
 Grant access in System Settings > Privacy & Security > Accessibility.
@@ -27,10 +30,18 @@ macOS ties that permission to the app's code signature. Without the dev certific
 ## Checks
 
 ```sh
-swift run MacSeamSelfTest engine   # pure geometry, no permissions
-swift run MacSeamSelfTest live     # real event tap against a fake layout; needs Accessibility for your terminal, don't touch the mouse
-swift run MacSeamSelfTest dock     # real displays: guard holds the Dock, a push moves it (moves your Dock and puts it back)
-swift run MacSeamSelfTest boundaries  # real displays: needs a built-in display with a monitor above-right of it and a monitor to the left of that one. Uses the stretched layout in memory only, saved settings are not changed
+# pure geometry, no permissions
+swift run MacSeamSelfTest engine
+
+# real event tap against a fake layout; needs Accessibility for your terminal, don't touch the mouse
+swift run MacSeamSelfTest live
+
+# real displays: guard holds the Dock, a push moves it (moves your Dock and puts it back)
+swift run MacSeamSelfTest dock
+
+# real displays: needs a built-in display with a monitor above-right of it and a monitor to the left of that one.
+# Uses the stretched layout in memory only, saved settings are not changed
+swift run MacSeamSelfTest boundaries
 ```
 
 ## How it works
