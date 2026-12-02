@@ -56,12 +56,10 @@ macOS ties that permission to the app's code signature. Without the dev certific
 - Hold **Control + Option** to temporarily bypass Dock locking and boundary warping.
 - Settings are saved per set of connected displays (laptop-only vs desk don't overwrite each other).
 
-## License
-
-[MIT](LICENSE) © whalephisher
-
 ## Development
 
 Build details, self-tests, and how the engine works: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
-See [CHANGELOG.md](CHANGELOG.md) for version history. Current version: **0.1.0**.
+## License
+
+[MIT](LICENSE) © whalephisherSee [CHANGELOG.md](CHANGELOG.md) for version history. Current version: **0.1.0**.
