@@ -67,6 +67,26 @@ struct SettingsView: View {
             }
 
             Section {
+                Toggle("Floating Screenshot Fix", isOn: Binding(
+                    get: { model.settings.floatingScreenshotFixEnabled },
+                    set: { model.setFloatingScreenshotFix($0) }
+                ))
+
+                if model.settings.floatingScreenshotFixEnabled {
+                    Stepper(value: Binding(
+                        get: { Int(model.settings.floatingScreenshotDurationSeconds.rounded()) },
+                        set: { model.setFloatingScreenshotDuration(Double($0)) }
+                    ), in: 1...30) {
+                        Text("Thumbnail duration: \(Int(model.settings.floatingScreenshotDurationSeconds.rounded()))s")
+                    }
+                }
+            } header: {
+                Text("Screenshots")
+            } footer: {
+                leadingFooter(screenshotFooter)
+            }
+
+            Section {
                 Toggle("Keep the Dock on one display", isOn: Binding(
                     get: { model.settings.dockLockEnabled },
                     set: { model.setDockLock($0) }
@@ -101,26 +121,6 @@ struct SettingsView: View {
                 Text("Dock")
             } footer: {
                 leadingFooter(dockFooter)
-            }
-
-            Section {
-                Toggle("Floating Screenshot Fix", isOn: Binding(
-                    get: { model.settings.floatingScreenshotFixEnabled },
-                    set: { model.setFloatingScreenshotFix($0) }
-                ))
-
-                if model.settings.floatingScreenshotFixEnabled {
-                    Stepper(value: Binding(
-                        get: { Int(model.settings.floatingScreenshotDurationSeconds.rounded()) },
-                        set: { model.setFloatingScreenshotDuration(Double($0)) }
-                    ), in: 1...30) {
-                        Text("Thumbnail duration: \(Int(model.settings.floatingScreenshotDurationSeconds.rounded()))s")
-                    }
-                }
-            } header: {
-                Text("Screenshots")
-            } footer: {
-                leadingFooter(screenshotFooter)
             }
         }
         .formStyle(.grouped)
