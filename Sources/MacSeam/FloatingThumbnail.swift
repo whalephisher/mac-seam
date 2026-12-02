@@ -59,7 +59,7 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate, NSSharingSe
         )
         self.content = content
 
-        let panel = NSPanel(
+        let panel = ThumbnailPanel(
             contentRect: NSRect(origin: .zero, size: thumbSize),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
@@ -480,8 +480,9 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate, NSSharingSe
     static func targetFrame(size: NSSize, display: DisplayInfo, stackIndex: Int = 0) -> NSRect {
         let screen = screen(for: display) ?? NSScreen.main
         let bounds = screen?.frame ?? NSRect(x: 0, y: 0, width: 800, height: 600)
-        let rightPad: CGFloat = 20
-        let bottomPad: CGFloat = 20
+        // Native hugs the corner; keep only a thin inset so the card overlaps the Dock like macOS.
+        let rightPad: CGFloat = 14
+        let bottomPad: CGFloat = 10
         let stackGap: CGFloat = 8
         return NSRect(
             x: bounds.maxX - size.width - rightPad,
@@ -517,6 +518,16 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate, NSSharingSe
             width: rect.width,
             height: rect.height
         )
+    }
+}
+
+// MARK: - Panel
+
+/// Borderless panel that may sit over the Dock. Default `constrainFrameRect` can lift windows
+/// into `visibleFrame` on some system configurations, which recreates the “too high” bug.
+private final class ThumbnailPanel: NSPanel {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
     }
 }
 
