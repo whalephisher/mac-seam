@@ -25,7 +25,7 @@ private func expect(_ ok: Bool, _ what: String, _ detail: @autoclosure () -> Str
 private func near(_ a: CGFloat, _ b: CGFloat, _ tol: CGFloat = 4) -> Bool { abs(a - b) <= tol }
 
 func runLiveChecks() -> Bool {
-    guard let hid = HIDPointer() else { print("cannot open HID system"); return false }
+    let hid = HIDPointer()
     let tap = PointerTap()
     guard tap.start() else { print("cannot create event tap: grant Accessibility access to this terminal"); return false }
     defer { tap.stop() }

@@ -78,7 +78,7 @@ final class DockController {
     /// same gesture that moves it by hand. Waits until the user has stopped using the mouse, restores the pointer
     /// afterwards, and does nothing when the Dock is already there.
     func summon(to target: DisplayInfo, edge: Edge, displays: [DisplayInfo], completion: @escaping @Sendable () -> Void) {
-        guard !summoning, hid != nil else { return }
+        guard !summoning else { return }
         summoning = true
         queue.async { [self] in
             defer {
@@ -109,7 +109,7 @@ final class DockController {
                 CGWarpMouseCursorPosition(start)
                 usleep(120_000)
                 for _ in 0..<steps {
-                    hid?.move(dx: dx, dy: dy)
+                    hid.move(dx: dx, dy: dy)
                     usleep(8_000)
                 }
                 usleep(500_000)

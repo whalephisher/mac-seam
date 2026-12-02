@@ -13,8 +13,10 @@ Needs macOS 13+ and the Accessibility permission. Works offline, no dependencies
 Only the Command Line Tools are needed (no Xcode).
 
 ```sh
-Scripts/make-dev-cert.sh      # once: stable self-signed signing identity in its own keychain file
-Scripts/build-app.sh          # builds "build/Mac Seam.app"
+# once: stable self-signed signing identity in its own keychain file
+Scripts/make-dev-cert.sh      
+# builds "build/Mac Seam.app"
+Scripts/build-app.sh          
 open "build/Mac Seam.app"
 ```
 

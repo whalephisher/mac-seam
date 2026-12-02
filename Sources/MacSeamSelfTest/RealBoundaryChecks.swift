@@ -17,11 +17,11 @@ func runRealBoundaryChecks() -> Bool {
     let frames = list.map { CGDisplayBounds($0) }
     guard let mb = list.firstIndex(where: { CGDisplayIsBuiltin($0) != 0 }),
           let od = frames.indices.first(where: { abs(frames[$0].minX - frames[mb].maxX) < 1 && frames[$0].maxY <= frames[mb].minY + 1 }),
-          let lg = frames.indices.first(where: { $0 != od && $0 != mb && abs(frames[$0].maxX - frames[od].minX) < 1 }),
-          let hid = HIDPointer() else {
+          let lg = frames.indices.first(where: { $0 != od && $0 != mb && abs(frames[$0].maxX - frames[od].minX) < 1 }) else {
         print("needs: built-in display with a monitor above-right whose left edge lines up with the built-in's right edge, and a monitor to that monitor's left")
         return false
     }
+    let hid = HIDPointer()
     let mbF = frames[mb], odF = frames[od], lgF = frames[lg]
     var odVirtual = odF
     odVirtual.size.height = mbF.maxY - odF.minY
