@@ -35,7 +35,7 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
         super.init()
     }
 
-    func show(on display: DisplayInfo, captureRect: CGRect?, stackIndex: Int = 0) {
+    func show(on display: DisplayInfo, stackIndex: Int = 0) {
         guard let image = NSImage(contentsOf: pendingURL) else {
             PendingScreenshotStore.discard(pendingURL)
             finish()
@@ -77,27 +77,24 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
         self.panel = panel
 
         let target = Self.targetFrame(size: thumbSize, display: display, stackIndex: stackIndex)
-        let start: NSRect = {
-            if let captureRect {
-                let rect = Self.appKitRect(fromQuartz: captureRect)
-                if !rect.isNull, rect.width > 8, rect.height > 8 { return rect }
-            }
-            return target.insetBy(dx: -target.width * 0.35, dy: -target.height * 0.35)
-        }()
+        // Native does not fly from the capture rect. It eases into the corner from nearby.
+        let start = Self.easeInStartFrame(for: target)
 
         content.frame = NSRect(origin: .zero, size: start.size)
         panel.setFrame(start, display: false)
-        panel.alphaValue = 1
+        panel.alphaValue = 0
         panel.orderFrontRegardless()
 
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            panel.alphaValue = 1
             panel.setFrame(target, display: true)
             content.frame = NSRect(origin: .zero, size: target.size)
             scheduleDismissal()
             return
         }
 
-        animatePanel(panel, content: content, to: target, duration: 0.52) { [weak self] in
+        // ~0.4s ease-out matches the system thumbnail’s quick settle into the corner.
+        animatePanel(panel, content: content, to: target, duration: 0.38, fadeIn: true) { [weak self] in
             MainActor.assumeIsolated { self?.scheduleDismissal() }
         }
     }
@@ -359,9 +356,12 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
         content: NSView,
         to target: NSRect,
         duration: CFTimeInterval,
+        fadeIn: Bool = false,
         completion: @escaping () -> Void
     ) {
         let start = panel.frame
+        let startAlpha = panel.alphaValue
+        let endAlpha: CGFloat = 1
         let startTime = CACurrentMediaTime()
 
         func progress(_ t: CGFloat) -> CGFloat {
@@ -382,11 +382,13 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
             )
             panel.setFrame(frame, display: true)
             content.frame = NSRect(origin: .zero, size: frame.size)
+            if fadeIn { panel.alphaValue = lerp(startAlpha, endAlpha, p) }
             if t < 1 {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60.0) { step() }
             } else {
                 panel.setFrame(target, display: true)
                 content.frame = NSRect(origin: .zero, size: target.size)
+                panel.alphaValue = 1
                 completion()
             }
         }
@@ -395,24 +397,43 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
 
     // MARK: Geometry
 
+    /// Aspect-fit into a ~180×112 envelope (common match for the system floating preview card).
     static func thumbnailSize(for image: NSImage) -> NSSize {
-        let maxSide: CGFloat = 240
+        let maxWidth: CGFloat = 180
+        let maxHeight: CGFloat = 112
         let size = image.size
-        guard size.width > 0, size.height > 0 else { return NSSize(width: 180, height: 120) }
-        let scale = min(maxSide / size.width, maxSide / size.height, 1)
-        return NSSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
+        guard size.width > 0, size.height > 0 else { return NSSize(width: maxWidth, height: maxHeight) }
+        let scale = min(maxWidth / size.width, maxHeight / size.height, 1)
+        return NSSize(
+            width: max(1, (size.width * scale).rounded()),
+            height: max(1, (size.height * scale).rounded())
+        )
     }
 
+    /// Resting spot for the system thumbnail: tight to the bottom-right of the visible display
+    /// (just above the Dock), not floating mid-corner.
     static func targetFrame(size: NSSize, display: DisplayInfo, stackIndex: Int = 0) -> NSRect {
         let screen = screen(for: display) ?? NSScreen.main
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 800, height: 600)
-        let margin: CGFloat = 14
-        let stackGap: CGFloat = 10
+        let rightPad: CGFloat = 9
+        let bottomPad: CGFloat = 5
+        let stackGap: CGFloat = 8
         return NSRect(
-            x: visible.maxX - size.width - margin,
-            y: visible.minY + margin + CGFloat(stackIndex) * (size.height + stackGap),
+            x: visible.maxX - size.width - rightPad,
+            y: visible.minY + bottomPad + CGFloat(stackIndex) * (size.height + stackGap),
             width: size.width,
             height: size.height
+        )
+    }
+
+    /// Start just outside the final corner and scale up slightly into place.
+    static func easeInStartFrame(for target: NSRect) -> NSRect {
+        let scaled = NSSize(width: target.width * 0.92, height: target.height * 0.92)
+        return NSRect(
+            x: target.maxX - scaled.width + 18,
+            y: target.minY - 16,
+            width: scaled.width,
+            height: scaled.height
         )
     }
 

@@ -28,15 +28,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func showSettings() {
         if window == nil {
-            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(model: model)))
+            let hosting = NSHostingController(rootView: SettingsView(model: model))
+            let w = NSWindow(contentViewController: hosting)
             w.title = "Mac Seam"
-            w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            w.styleMask = [.titled, .closable, .miniaturizable]
             w.isReleasedWhenClosed = false
-            // Stay above normal app windows while open; closes normally via the red button.
             w.level = .floating
             w.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-            w.setContentSize(NSSize(width: 560, height: 580))
-            w.minSize = NSSize(width: 520, height: 440)
+            // Fixed size matches SettingsView. Avoids intrinsic resizing that
+            // recenters content and breaks tab hit-testing across tab switches.
+            w.setContentSize(NSSize(width: 560, height: 520))
             w.center()
             window = w
         }

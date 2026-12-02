@@ -113,7 +113,7 @@ final class FloatingScreenshotFix {
             }
         )
         thumbnails.append(controller)
-        controller.show(on: display, captureRect: captureRect, stackIndex: stackIndex)
+        controller.show(on: display, stackIndex: stackIndex)
     }
 
     private func installSignalRestore() {

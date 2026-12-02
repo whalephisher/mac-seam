@@ -25,7 +25,8 @@ struct Settings: Codable, Equatable {
     /// Replaces the native floating screenshot thumbnail so it appears on the capture display.
     var floatingScreenshotFixEnabled = false
     /// How long the replacement thumbnail stays up when the pointer is not over it.
-    var floatingScreenshotDurationSeconds: Double = 8
+    /// Native floating thumbnail lingers about 5 seconds.
+    var floatingScreenshotDurationSeconds: Double = 5
     /// Used when a display setup has no saved choice yet.
     var lastDockTargetUUID: String?
     var profiles: [String: Profile] = [:]
@@ -43,7 +44,7 @@ struct Settings: Codable, Equatable {
         dockLockEnabled = try c.decodeIfPresent(Bool.self, forKey: .dockLockEnabled) ?? false
         boundariesEnabled = try c.decodeIfPresent(Bool.self, forKey: .boundariesEnabled) ?? false
         floatingScreenshotFixEnabled = try c.decodeIfPresent(Bool.self, forKey: .floatingScreenshotFixEnabled) ?? false
-        floatingScreenshotDurationSeconds = try c.decodeIfPresent(Double.self, forKey: .floatingScreenshotDurationSeconds) ?? 8
+        floatingScreenshotDurationSeconds = try c.decodeIfPresent(Double.self, forKey: .floatingScreenshotDurationSeconds) ?? 5
         lastDockTargetUUID = try c.decodeIfPresent(String.self, forKey: .lastDockTargetUUID)
         profiles = try c.decodeIfPresent([String: Profile].self, forKey: .profiles) ?? [:]
     }

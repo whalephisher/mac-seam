@@ -1,3 +1,4 @@
+import AppKit
 import MacSeamCore
 import SwiftUI
 
@@ -34,13 +35,14 @@ struct SettingsView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, 6)
+            .padding(.horizontal, 20)
+            .padding(.top, 14)
+            .padding(.bottom, 12)
+            // Keep the control above page content so Form never steals its clicks.
+            .zIndex(1)
 
             Divider()
 
-            // Banner sits outside the Form so grouped section spacing doesn’t open a huge gap.
             if needsPermissionBanner, model.settingsTab == .general {
                 permissionBanner
                 Divider()
@@ -48,18 +50,20 @@ struct SettingsView: View {
 
             Group {
                 switch model.settingsTab {
-                case .general: generalPage
-                case .boundaries: boundariesPage
+                case .general:
+                    generalPage
+                case .boundaries:
+                    boundariesPage
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
-        .frame(minWidth: 520, minHeight: 440)
+        .frame(width: 560, height: 520)
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear { model.refreshDockHost() }
     }
 
-    // MARK: Permission (compact)
+    // MARK: Permission
 
     private var permissionBanner: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -85,7 +89,7 @@ struct SettingsView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.vertical, 8)
         .background(Color.orange.opacity(0.06))
     }
 
@@ -160,6 +164,9 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        // Pull content up under the segmented control without overlapping it
+        // (Form lives in its own frame below the divider).
+        .padding(.top, -6)
     }
 
     private var dockStatus: String {
@@ -208,6 +215,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .padding(.top, -6)
     }
 
     private var boundariesFooter: String {
