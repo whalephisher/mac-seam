@@ -19,8 +19,12 @@ There is no signed release binary yet. Build from source with Apple's Command Li
 ```sh
 git clone https://github.com/whalephisher/mac-seam.git
 cd mac-seam
-Scripts/make-dev-cert.sh   # once: stable self-signed signing identity
-Scripts/run-app.sh         # quit any running copy, rebuild, launch
+
+# once: stable self-signed signing identity
+Scripts/make-dev-cert.sh
+
+# quit any running copy, rebuild, launch
+Scripts/run-app.sh
 ```
 
 Or build only:

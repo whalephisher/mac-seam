@@ -17,9 +17,14 @@ Bundle id: `com.whalephisher.MacSeam`. Marketing version is set in `Scripts/buil
 ## Build and run
 
 ```sh
-Scripts/make-dev-cert.sh   # once
-Scripts/run-app.sh         # quit running copy, release build, launch with Settings
-Scripts/build-app.sh       # build only → build/Mac Seam.app
+# once
+Scripts/make-dev-cert.sh
+
+# quit running copy, release build, launch with Settings
+Scripts/run-app.sh
+
+# build only → build/Mac Seam.app
+Scripts/build-app.sh
 ```
 
 Signing:
@@ -35,10 +40,17 @@ Signing:
 XCTest would need a full Xcode install, so checks are a plain executable:
 
 ```sh
-swift run MacSeamSelfTest engine      # pure geometry, no permissions
-swift run MacSeamSelfTest live        # real event tap vs fake layout; Accessibility for your terminal; don't move the mouse
-swift run MacSeamSelfTest dock        # real displays; moves Dock then restores it
-swift run MacSeamSelfTest boundaries  # real displays; needs a specific multi-monitor layout (see tool output); in-memory only
+# pure geometry, no permissions
+swift run MacSeamSelfTest engine
+
+# real event tap vs fake layout; Accessibility for your terminal; don't move the mouse
+swift run MacSeamSelfTest live
+
+# real displays; moves Dock then restores it
+swift run MacSeamSelfTest dock
+
+# real displays; needs a specific multi-monitor layout (see tool output); in-memory only
+swift run MacSeamSelfTest boundaries
 ```
 
 Run `engine` before committing geometry or tap changes. Use `live` / `dock` / `boundaries` when touching those paths on a real machine.
