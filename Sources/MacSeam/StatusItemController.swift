@@ -47,6 +47,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             menu.addItem(item("Grant Accessibility Access…", #selector(grantAccess)))
         }
         menu.addItem(.separator())
+        let about = NSMenuItem(title: "About Mac Seam", action: #selector(showAbout), keyEquivalent: "")
+        about.target = self
+        menu.addItem(about)
+        menu.addItem(.separator())
         menu.addItem(item("Quit Mac Seam", #selector(quit), key: "q"))
     }
 
@@ -58,5 +62,19 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     @objc private func grantAccess() { model.requestAccessibility() }
     @objc private func openSettings() { showSettings() }
+    @objc private func showAbout() {
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .applicationName: "Mac Seam",
+            .version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0",
+            .credits: NSAttributedString(
+                string: "MIT License\nCopyright © 2026 whalephisher",
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+                    .foregroundColor: NSColor.secondaryLabelColor,
+                ]
+            ),
+        ])
+    }
     @objc private func quit() { NSApp.terminate(nil) }
 }
