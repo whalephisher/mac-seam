@@ -1,7 +1,5 @@
 # Mac Seam
 
-[![CI](https://github.com/whalephisher/mac-seam/actions/workflows/ci.yml/badge.svg)](https://github.com/whalephisher/mac-seam/actions/workflows/ci.yml)
-
 Menu bar utility for multi-monitor Macs. Fixes a few gaps macOS leaves open.
 
 **Requirements:** macOS 13+, Accessibility permission. Offline, no dependencies, no network.
@@ -14,7 +12,16 @@ Menu bar utility for multi-monitor Macs. Fixes a few gaps macOS leaves open.
 
 ## Install
 
-There is no signed release binary yet. Build from source with Apple's Command Line Tools (Xcode app not required):
+### Download
+
+1. Get **Mac Seam.app.zip** from the [latest release](https://github.com/whalephisher/mac-seam/releases/tag/v0.1.0).
+2. Unzip, move **Mac Seam.app** wherever you like (Applications is fine).
+3. Open it. If Gatekeeper blocks it (expected without Apple notarization): right-click the app → **Open** → **Open**.
+4. Grant Accessibility in **System Settings → Privacy & Security → Accessibility**.
+
+### Build from source
+
+Command Line Tools only (Xcode app not required):
 
 ```sh
 git clone https://github.com/whalephisher/mac-seam.git
