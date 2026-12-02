@@ -19,3 +19,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Per-display-set settings so laptop-only and desk layouts stay separate
 - Dev signing helper and build/run scripts (Command Line Tools only, no Xcode required)
 - Self-test tool for engine, live tap, dock, and boundary checks
+- GitHub Actions CI (`swift build` + engine self-test) on `main` pushes and PRs
+- MIT license, user README, and contributor development guide
