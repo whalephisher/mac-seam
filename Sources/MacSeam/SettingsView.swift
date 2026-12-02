@@ -18,6 +18,10 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 struct SettingsView: View {
     @ObservedObject var model: AppModel
 
+    private var needsPermissionBanner: Bool {
+        !model.accessibilityGranted || model.tapFailed
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             Picker("Section", selection: Binding(
@@ -31,10 +35,16 @@ struct SettingsView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .padding(.horizontal, 16)
-            .padding(.top, 10)
-            .padding(.bottom, 8)
+            .padding(.top, 8)
+            .padding(.bottom, 6)
 
             Divider()
+
+            // Banner sits outside the Form so grouped section spacing doesn’t open a huge gap.
+            if needsPermissionBanner, model.settingsTab == .general {
+                permissionBanner
+                Divider()
+            }
 
             Group {
                 switch model.settingsTab {
@@ -44,19 +54,45 @@ struct SettingsView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .frame(minWidth: 560, minHeight: 520)
+        .frame(minWidth: 520, minHeight: 440)
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear { model.refreshDockHost() }
     }
 
-    // MARK: General (login + dock)
+    // MARK: Permission (compact)
+
+    private var permissionBanner: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(
+                model.tapFailed ? "Accessibility permission wasn’t accepted" : "Accessibility access required",
+                systemImage: "exclamationmark.triangle.fill"
+            )
+            .foregroundStyle(.orange)
+            .font(.body.weight(.medium))
+
+            Text(model.tapFailed
+                ? "Mac Seam is listed as on, but macOS rejected it. Remove it from Privacy & Security → Accessibility, then add this build again."
+                : "Needed for Dock locking and display boundaries. Nothing is read from the keyboard or screen.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 10) {
+                Button("Grant Access…") { model.requestAccessibility() }
+                Button("Open System Settings") { model.openAccessibilitySettings() }
+                    .buttonStyle(.link)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(Color.orange.opacity(0.06))
+    }
+
+    // MARK: General
 
     private var generalPage: some View {
         Form {
-            if !model.accessibilityGranted || model.tapFailed {
-                permissionSection
-            }
-
             Section {
                 Toggle("Launch at login", isOn: Binding(
                     get: { model.launchAtLogin },
@@ -110,7 +146,7 @@ struct SettingsView: View {
                     Text(dockStatus)
                         .font(.callout)
                         .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
 
                     if let host = model.dockHost, host.uuid != model.dockTarget?.uuid {
@@ -124,33 +160,6 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        // Grouped Form’s default top inset leaves a large empty band under the tab bar.
-        .padding(.top, -10)
-    }
-
-    private var permissionSection: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 10) {
-                Label(
-                    model.tapFailed ? "Accessibility permission wasn’t accepted" : "Accessibility access required",
-                    systemImage: "exclamationmark.triangle.fill"
-                )
-                .foregroundStyle(.orange)
-                Text(model.tapFailed
-                    ? "Mac Seam is listed as on, but macOS rejected it. Remove it from Privacy & Security → Accessibility, then add this build again."
-                    : "Needed so Mac Seam can adjust pointer movement across displays. Nothing is read from the keyboard or screen, and nothing leaves this Mac.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 8) {
-                    Button("Grant Access…") { model.requestAccessibility() }
-                    Button("Open System Settings") { model.openAccessibilitySettings() }
-                        .buttonStyle(.link)
-                }
-            }
-            .padding(.vertical, 2)
-        }
     }
 
     private var dockStatus: String {
@@ -171,7 +180,7 @@ struct SettingsView: View {
     }
 
     private var screenshotFooter: String {
-        "Matches the native floating thumbnail on the display where you captured. The file is only saved when the thumbnail is kept (timeout, swipe right, click, or Save). Delete or Save to Clipboard discards the file. While this is on, macOS’s own thumbnail is turned off so you don’t get two."
+        "Thumbnail on the capture display. File saves when kept (timeout, swipe right, click, or Save); Delete discards it. Turns off macOS’s own thumbnail while enabled."
     }
 
     // MARK: Boundaries
@@ -188,7 +197,7 @@ struct SettingsView: View {
                     Text("Connect a second display to edit boundaries.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     ArrangementEditor(model: model)
@@ -199,7 +208,6 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .padding(.top, -10)
     }
 
     private var boundariesFooter: String {
@@ -211,7 +219,10 @@ struct SettingsView: View {
 
     private func leadingFooter(_ text: String) -> some View {
         Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
             .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

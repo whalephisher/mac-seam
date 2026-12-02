@@ -30,12 +30,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if window == nil {
             let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(model: model)))
             w.title = "Mac Seam"
-            w.styleMask = [.titled, .closable, .miniaturizable]
+            w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             w.isReleasedWhenClosed = false
             // Stay above normal app windows while open; closes normally via the red button.
             w.level = .floating
             w.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-            w.setContentSize(NSSize(width: 580, height: 560))
+            w.setContentSize(NSSize(width: 560, height: 580))
+            w.minSize = NSSize(width: 520, height: 440)
             w.center()
             window = w
         }
