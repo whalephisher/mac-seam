@@ -3,7 +3,7 @@ import QuartzCore
 
 /// One floating screenshot thumbnail. Stages the file until keep/discard so behaviour matches native macOS.
 @MainActor
-final class FloatingThumbnailController: NSObject, NSWindowDelegate {
+final class FloatingThumbnailController: NSObject, NSWindowDelegate, NSSharingServicePickerDelegate, NSSharingServiceDelegate {
     private let pendingURL: URL
     private let originalName: String
     private let saveDirectory: URL
@@ -17,6 +17,9 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
     private var paused = false
     private var closing = false
     private var resolved = false
+    /// Must outlive the context menu; `standardShareMenuItem` alone does not retain the picker.
+    private var sharePicker: NSSharingServicePicker?
+    private var sharingInProgress = false
 
     init(
         pendingURL: URL,
@@ -56,7 +59,7 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
         )
         self.content = content
 
-        let panel = NSPanel(
+        let panel = ThumbnailPanel(
             contentRect: NSRect(origin: .zero, size: thumbSize),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
@@ -223,15 +226,20 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
         menu.addItem(menuItem("Show in Finder", #selector(menuShowInFinder)))
         menu.addItem(.separator())
 
-        let picker = NSSharingServicePicker(items: [pendingURL])
-        let share = picker.standardShareMenuItem
-        share.title = "Share"
+        // Do not use standardShareMenuItem here: the picker is released when the
+        // popup returns, and share sheets that present after the menu never appear.
+        // Also reuse the system Share title/icon from a throwaway picker item.
+        let sharePrototype = NSSharingServicePicker(items: [pendingURL]).standardShareMenuItem
+        let share = menuItem(sharePrototype.title.isEmpty ? "Share" : sharePrototype.title, #selector(menuShare))
+        if let image = sharePrototype.image { share.image = image }
         menu.addItem(share)
         menu.addItem(.separator())
         menu.addItem(menuItem("Delete", #selector(menuDelete)))
 
         NSMenu.popUpContextMenu(menu, with: event, for: view)
-        resumeDismissalIfNeeded()
+        if !sharingInProgress {
+            resumeDismissalIfNeeded()
+        }
     }
 
     private func menuItem(_ title: String, _ sel: Selector) -> NSMenuItem {
@@ -244,6 +252,62 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
     @objc private func menuDelete() { discardAndDismiss() }
     @objc private func menuSaveClipboard() { copyToClipboardAndDiscard() }
     @objc private func menuShowInFinder() { keepAndDismiss(animateRight: false, then: .reveal) }
+
+    @objc private func menuShare() {
+        guard content != nil else { return }
+        sharingInProgress = true
+        pauseDismissal()
+        let picker = NSSharingServicePicker(items: [pendingURL])
+        picker.delegate = self
+        sharePicker = picker
+        // Present after the context menu finishes tearing down.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let content = self.content, self.sharePicker === picker else { return }
+            picker.show(relativeTo: content.bounds, of: content, preferredEdge: .minY)
+        }
+    }
+
+    // MARK: Sharing
+
+    nonisolated func sharingServicePicker(
+        _ sharingServicePicker: NSSharingServicePicker,
+        didChoose service: NSSharingService?
+    ) {
+        MainActor.assumeIsolated {
+            if service == nil {
+                sharingInProgress = false
+                sharePicker = nil
+                resumeDismissalIfNeeded()
+            }
+        }
+    }
+
+    nonisolated func sharingServicePicker(
+        _ sharingServicePicker: NSSharingServicePicker,
+        delegateFor sharingService: NSSharingService
+    ) -> (any NSSharingServiceDelegate)? {
+        MainActor.assumeIsolated { self }
+    }
+
+    nonisolated func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) {
+        MainActor.assumeIsolated {
+            sharingInProgress = false
+            sharePicker = nil
+            keepAndDismiss(animateRight: false)
+        }
+    }
+
+    nonisolated func sharingService(
+        _ sharingService: NSSharingService,
+        didFailToShareItems items: [Any],
+        error: Error
+    ) {
+        MainActor.assumeIsolated {
+            sharingInProgress = false
+            sharePicker = nil
+            resumeDismissalIfNeeded()
+        }
+    }
 
     @objc private func menuSaveDesktop() {
         let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first ?? saveDirectory
@@ -410,17 +474,19 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
         )
     }
 
-    /// Resting spot for the system thumbnail: tight to the bottom-right of the visible display
-    /// (just above the Dock), not floating mid-corner.
+    /// Resting spot for the system thumbnail: true bottom-right of the display frame.
+    /// Native sits in that corner (and can overlap the Dock). `visibleFrame` excludes the Dock,
+    /// which pushed us up by the full Dock height and looked wrong whenever the Dock was showing.
     static func targetFrame(size: NSSize, display: DisplayInfo, stackIndex: Int = 0) -> NSRect {
         let screen = screen(for: display) ?? NSScreen.main
-        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 800, height: 600)
-        let rightPad: CGFloat = 9
-        let bottomPad: CGFloat = 5
+        let bounds = screen?.frame ?? NSRect(x: 0, y: 0, width: 800, height: 600)
+        // Native hugs the corner; keep only a thin inset so the card overlaps the Dock like macOS.
+        let rightPad: CGFloat = 14
+        let bottomPad: CGFloat = 10
         let stackGap: CGFloat = 8
         return NSRect(
-            x: visible.maxX - size.width - rightPad,
-            y: visible.minY + bottomPad + CGFloat(stackIndex) * (size.height + stackGap),
+            x: bounds.maxX - size.width - rightPad,
+            y: bounds.minY + bottomPad + CGFloat(stackIndex) * (size.height + stackGap),
             width: size.width,
             height: size.height
         )
@@ -452,6 +518,16 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
             width: rect.width,
             height: rect.height
         )
+    }
+}
+
+// MARK: - Panel
+
+/// Borderless panel that may sit over the Dock. Default `constrainFrameRect` can lift windows
+/// into `visibleFrame` on some system configurations, which recreates the “too high” bug.
+private final class ThumbnailPanel: NSPanel {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
     }
 }
 

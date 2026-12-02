@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-02
+
+### Fixed
+
+- Floating screenshot Share menu actually presents the system share picker
+- Floating screenshot thumbnail sits in the true bottom-right corner (was lifted by Dock height via `visibleFrame`)
+
 ## [0.1.0] - 2026-12-02
 
 ### Added
