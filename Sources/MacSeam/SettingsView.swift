@@ -102,6 +102,26 @@ struct SettingsView: View {
             } footer: {
                 leadingFooter(dockFooter)
             }
+
+            Section {
+                Toggle("Floating Screenshot Fix", isOn: Binding(
+                    get: { model.settings.floatingScreenshotFixEnabled },
+                    set: { model.setFloatingScreenshotFix($0) }
+                ))
+
+                if model.settings.floatingScreenshotFixEnabled {
+                    Stepper(value: Binding(
+                        get: { Int(model.settings.floatingScreenshotDurationSeconds.rounded()) },
+                        set: { model.setFloatingScreenshotDuration(Double($0)) }
+                    ), in: 1...30) {
+                        Text("Thumbnail duration: \(Int(model.settings.floatingScreenshotDurationSeconds.rounded()))s")
+                    }
+                }
+            } header: {
+                Text("Screenshots")
+            } footer: {
+                leadingFooter(screenshotFooter)
+            }
         }
         .formStyle(.grouped)
     }
@@ -146,6 +166,10 @@ struct SettingsView: View {
             return "“Displays have separate Spaces” is off, so macOS already keeps the Dock on the primary display."
         }
         return "macOS moves the Dock when the pointer hits another display’s Dock edge. Mac Seam keeps it on the display you choose."
+    }
+
+    private var screenshotFooter: String {
+        "Shows a floating thumbnail on the display where the screenshot was taken. Uses your existing screenshot shortcuts and save location. While this is on, macOS’s own floating thumbnail is turned off so you don’t get two."
     }
 
     // MARK: Boundaries

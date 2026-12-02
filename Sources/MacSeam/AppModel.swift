@@ -27,12 +27,14 @@ final class AppModel: ObservableObject {
 
     let tap = PointerTap()
     private lazy var dock = DockController(tap: tap)
+    private let floatingScreenshotFix = FloatingScreenshotFix()
     private var permissionTimer: Timer?
     private var reconfigureWork: DispatchWorkItem?
 
     // MARK: Lifecycle
 
     func start() {
+        floatingScreenshotFix.start()
         let nc = NotificationCenter.default
         nc.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.scheduleReconfigure() }
@@ -51,6 +53,7 @@ final class AppModel: ObservableObject {
     }
 
     func stop() {
+        floatingScreenshotFix.stop()
         tap.setConfig(nil)
         tap.stop()
     }
@@ -81,7 +84,8 @@ final class AppModel: ObservableObject {
     var configKey: String { Displays.configurationKey(displays) }
 
     var isActive: Bool {
-        accessibilityGranted && !tapFailed && (settings.dockLockEnabled || settings.boundariesEnabled)
+        let pointerActive = accessibilityGranted && !tapFailed && (settings.dockLockEnabled || settings.boundariesEnabled)
+        return pointerActive || settings.floatingScreenshotFixEnabled
     }
 
     /// Display the Dock should stay on, for the connected set of displays.
@@ -179,6 +183,14 @@ final class AppModel: ObservableObject {
         settings.boundariesEnabled = on
     }
 
+    func setFloatingScreenshotFix(_ on: Bool) {
+        settings.floatingScreenshotFixEnabled = on
+    }
+
+    func setFloatingScreenshotDuration(_ seconds: Double) {
+        settings.floatingScreenshotDurationSeconds = min(30, max(1, seconds.rounded()))
+    }
+
     /// The layout before the last edit, so a slip of the mouse can be undone.
     @Published private var previousProfile: [String: Profile] = [:]
     var canUndoLayout: Bool { previousProfile[configKey] != nil }
@@ -252,6 +264,12 @@ final class AppModel: ObservableObject {
     private func apply() {
         accessibilityGranted = AXIsProcessTrusted()
         launchAtLogin = SMAppService.mainApp.status == .enabled
+
+        floatingScreenshotFix.update(
+            enabled: settings.floatingScreenshotFixEnabled,
+            duration: settings.floatingScreenshotDurationSeconds,
+            displays: displays
+        )
 
         guard accessibilityGranted, let config = makeTapConfig() else {
             tap.setConfig(nil)

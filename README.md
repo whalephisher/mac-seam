@@ -1,9 +1,10 @@
 # Mac Seam
 
-A small menu bar utility for multi-monitor Macs. Two independent features:
+A small menu bar utility for multi-monitor Macs. Three independent features:
 
 - **Dock locking**: keeps the native Dock on the display you pick.
 - **Virtual display boundaries**: lets the cursor cross between displays whose edges don't line up, by extending a display's boundary for cursor purposes only. Resolution and rendering are untouched.
+- **Floating Screenshot Fix**: shows the floating screenshot thumbnail on the display where the capture was taken (macOS often pins it to the primary display).
 
 Needs macOS 13+ and the Accessibility permission. Works offline, no dependencies, no network.
 
@@ -38,6 +39,7 @@ One session event tap (on its own thread) rewrites pointer positions near displa
 - **Boundaries**: each display gets a virtual rectangle. In the editor you can drag displays to rearrange them and drag edges to extend them, without touching the real macOS arrangement. Displays whose virtual rectangles touch are linked. A layout where displays overlap or some display touches nothing is not applied, so the cursor can't get stranded. Each link between two displays has its own mapping. **Aligned** keeps your position, so displays that really line up behave like one monitor, and where a boundary was stretched past the real display you arrive at the nearest real point. **Proportional** maps the whole edge of one side onto the whole edge of the other by fraction (centre to centre, corner to corner), so a laptop in front of a bigger monitor feels like a scaled copy of it. Several displays along one edge count as one span, so a laptop under two monitors spans both. By default, displays that touch along edges of clearly different lengths (more than 5%) are Proportional, and everything else is Aligned, including links that only exist because a boundary was stretched. Click the label where two displays meet in the editor to override it.
 - **Editor controls**: **Span Neighbors** stretches the selected display’s virtual boundary to meet every neighbour it already touches. **Undo** (⌘Z) reverts the last layout edit, including link choices. **Reset** and **Reset All** clear the boundary, position and link choices for one display or for the whole layout, back to the automatic defaults.
 - Hold Control and Option to bypass everything.
+- **Screenshots**: when Floating Screenshot Fix is on, Mac Seam turns off macOS’s own floating thumbnail (and restores it when you turn the feature off), watches your screenshot save folder, reads `kMDItemScreenCaptureGlobalRect` to find which display was captured, and shows a non-activating preview there. Shortcuts and the save location stay under macOS’s control.
 
 Settings are saved per set of connected displays, so a laptop-only setup and a desk setup don't overwrite each other.
 

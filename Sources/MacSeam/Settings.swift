@@ -22,9 +22,31 @@ struct Offset: Codable, Equatable {
 struct Settings: Codable, Equatable {
     var dockLockEnabled = false
     var boundariesEnabled = false
+    /// Replaces the native floating screenshot thumbnail so it appears on the capture display.
+    var floatingScreenshotFixEnabled = false
+    /// How long the replacement thumbnail stays up when the pointer is not over it.
+    var floatingScreenshotDurationSeconds: Double = 8
     /// Used when a display setup has no saved choice yet.
     var lastDockTargetUUID: String?
     var profiles: [String: Profile] = [:]
+
+    enum CodingKeys: String, CodingKey {
+        case dockLockEnabled, boundariesEnabled
+        case floatingScreenshotFixEnabled, floatingScreenshotDurationSeconds
+        case lastDockTargetUUID, profiles
+    }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        dockLockEnabled = try c.decodeIfPresent(Bool.self, forKey: .dockLockEnabled) ?? false
+        boundariesEnabled = try c.decodeIfPresent(Bool.self, forKey: .boundariesEnabled) ?? false
+        floatingScreenshotFixEnabled = try c.decodeIfPresent(Bool.self, forKey: .floatingScreenshotFixEnabled) ?? false
+        floatingScreenshotDurationSeconds = try c.decodeIfPresent(Double.self, forKey: .floatingScreenshotDurationSeconds) ?? 8
+        lastDockTargetUUID = try c.decodeIfPresent(String.self, forKey: .lastDockTargetUUID)
+        profiles = try c.decodeIfPresent([String: Profile].self, forKey: .profiles) ?? [:]
+    }
 }
 
 enum SettingsStore {
