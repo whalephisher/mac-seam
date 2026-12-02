@@ -226,6 +226,11 @@ final class AppModel: ObservableObject {
     }
 
     func requestAccessibility() {
+        // Drop the floating Settings window so the system prompt isn't covered.
+        for window in NSApp.windows where window.level == .floating {
+            window.level = .normal
+            window.orderBack(nil)
+        }
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         if !AXIsProcessTrustedWithOptions(options) {
             openAccessibilitySettings()
@@ -233,6 +238,11 @@ final class AppModel: ObservableObject {
     }
 
     func openAccessibilitySettings() {
+        // Settings sits at .floating and would cover System Settings. Drop it behind first.
+        for window in NSApp.windows where window.level == .floating {
+            window.level = .normal
+            window.orderBack(nil)
+        }
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
             NSWorkspace.shared.open(url)
         }

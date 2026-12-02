@@ -1,5 +1,5 @@
 #!/bin/bash
-# Quit any running Mac Seam, rebuild build/Mac Seam.app, and launch it.
+# Quit any running Mac Seam, rebuild build/Mac Seam.app, and launch it with Settings open.
 # Use this after code changes so macOS does not keep an old process alive.
 #
 #   Scripts/run-app.sh
@@ -26,5 +26,7 @@ if pgrep -f "/Mac Seam.app/Contents/MacOS/MacSeam" >/dev/null 2>&1 \
 fi
 
 Scripts/build-app.sh
-open "$APP"
-echo "Launched $APP"
+
+# LSUIElement apps do not show a window on plain launch. Pass --settings so Settings opens.
+open "$APP" --args --settings
+echo "Launched $APP (Settings should open; menu bar icon is Mac Seam)"

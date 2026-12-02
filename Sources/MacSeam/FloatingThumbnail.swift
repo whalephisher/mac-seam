@@ -1,26 +1,43 @@
 import AppKit
 import QuartzCore
 
-/// One floating screenshot thumbnail, styled and positioned like the native macOS preview.
+/// One floating screenshot thumbnail. Stages the file until keep/discard so behaviour matches native macOS.
 @MainActor
 final class FloatingThumbnailController: NSObject, NSWindowDelegate {
-    private let url: URL
+    private let pendingURL: URL
+    private let originalName: String
+    private let saveDirectory: URL
     private let duration: TimeInterval
+    private let onCommitPath: (String) -> Void
     private let onFinished: (FloatingThumbnailController) -> Void
+
     private var panel: NSPanel?
+    private var content: ThumbnailContentView?
     private var dismissWork: DispatchWorkItem?
     private var paused = false
     private var closing = false
+    private var resolved = false
 
-    init(url: URL, duration: TimeInterval, onFinished: @escaping (FloatingThumbnailController) -> Void) {
-        self.url = url
+    init(
+        pendingURL: URL,
+        originalName: String,
+        saveDirectory: URL,
+        duration: TimeInterval,
+        onCommitPath: @escaping (String) -> Void,
+        onFinished: @escaping (FloatingThumbnailController) -> Void
+    ) {
+        self.pendingURL = pendingURL
+        self.originalName = originalName
+        self.saveDirectory = saveDirectory
         self.duration = max(1, duration)
+        self.onCommitPath = onCommitPath
         self.onFinished = onFinished
         super.init()
     }
 
     func show(on display: DisplayInfo, captureRect: CGRect?, stackIndex: Int = 0) {
-        guard let image = NSImage(contentsOf: url) else {
+        guard let image = NSImage(contentsOf: pendingURL) else {
+            PendingScreenshotStore.discard(pendingURL)
             finish()
             return
         }
@@ -30,11 +47,14 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
             image: image,
             size: thumbSize,
             onHover: { [weak self] hovering in self?.setHovering(hovering) },
-            onClick: { [weak self] in self?.openAndDismiss() },
+            onClick: { [weak self] in self?.openMarkup() },
             onDragBegan: { [weak self] in self?.pauseDismissal() },
-            onDragEnded: { [weak self] in self?.resumeDismissalIfNeeded() },
-            fileURL: url
+            onDragEnded: { [weak self] op in self?.handleDragEnded(op) },
+            onSwipeSave: { [weak self] in self?.keepAndDismiss(animateRight: true) },
+            onContextMenu: { [weak self] view, event in self?.showContextMenu(from: view, event: event) },
+            fileURL: pendingURL
         )
+        self.content = content
 
         let panel = NSPanel(
             contentRect: NSRect(origin: .zero, size: thumbSize),
@@ -51,72 +71,257 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
         panel.isFloatingPanel = true
         panel.becomesKeyOnlyIfNeeded = true
         panel.hidesOnDeactivate = false
-        panel.animationBehavior = .utilityWindow
+        panel.animationBehavior = .none
         panel.delegate = self
         panel.ignoresMouseEvents = false
         self.panel = panel
 
         let target = Self.targetFrame(size: thumbSize, display: display, stackIndex: stackIndex)
-        let start: NSRect
-        if let captureRect, let startFrame = Self.startFrame(captureRect: captureRect, size: thumbSize) {
-            start = startFrame
-        } else {
-            start = target.offsetBy(dx: 40, dy: -40)
-        }
+        let start: NSRect = {
+            if let captureRect {
+                let rect = Self.appKitRect(fromQuartz: captureRect)
+                if !rect.isNull, rect.width > 8, rect.height > 8 { return rect }
+            }
+            return target.insetBy(dx: -target.width * 0.35, dy: -target.height * 0.35)
+        }()
 
+        content.frame = NSRect(origin: .zero, size: start.size)
         panel.setFrame(start, display: false)
-        panel.alphaValue = 0
+        panel.alphaValue = 1
         panel.orderFrontRegardless()
 
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.45
-            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            panel.animator().setFrame(target, display: true)
-            panel.animator().alphaValue = 1
-        } completionHandler: { [weak self] in
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            panel.setFrame(target, display: true)
+            content.frame = NSRect(origin: .zero, size: target.size)
+            scheduleDismissal()
+            return
+        }
+
+        animatePanel(panel, content: content, to: target, duration: 0.52) { [weak self] in
             MainActor.assumeIsolated { self?.scheduleDismissal() }
         }
     }
 
-    func dismiss(animated: Bool = true) {
+    /// Commit the pending file to the save folder without animation (used when the feature is turned off).
+    func forceKeep() {
+        if !resolved { _ = commitToSaveDirectory() }
+        dismissPanel(animated: false, slideRight: false, completion: nil)
+    }
+
+    // MARK: Keep / discard
+
+    private enum FollowUp {
+        case none
+        case open
+        case reveal
+    }
+
+    private func keepAndDismiss(animateRight: Bool, animated: Bool = true, then followUp: FollowUp = .none) {
         guard !closing else { return }
-        closing = true
-        dismissWork?.cancel()
-        dismissWork = nil
-        guard let panel else {
-            finish()
-            return
-        }
-        guard animated else {
-            panel.orderOut(nil)
-            finish()
-            return
-        }
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.28
-            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
-            panel.animator().alphaValue = 0
-            panel.animator().setFrame(panel.frame.offsetBy(dx: 24, dy: -24), display: true)
-        } completionHandler: { [weak self] in
-            MainActor.assumeIsolated {
-                panel.orderOut(nil)
-                self?.finish()
+        let kept = commitToSaveDirectory()
+        dismissPanel(animated: animated, slideRight: animateRight) {
+            guard let kept else { return }
+            switch followUp {
+            case .none: break
+            case .open: NSWorkspace.shared.open(kept)
+            case .reveal: NSWorkspace.shared.activateFileViewerSelecting([kept])
             }
         }
     }
 
+    private func discardAndDismiss() {
+        guard !closing else { return }
+        resolved = true
+        PendingScreenshotStore.discard(pendingURL)
+        dismissPanel(animated: true, slideRight: false, completion: nil)
+    }
+
+    private func commitToSaveDirectory() -> URL? {
+        guard !resolved else { return nil }
+        resolved = true
+        do {
+            let dest = try PendingScreenshotStore.commit(
+                pendingURL,
+                toDirectory: saveDirectory,
+                preferredName: originalName
+            )
+            onCommitPath(dest.path)
+            return dest
+        } catch {
+            NSLog("MacSeam: could not save screenshot: \(error)")
+            return nil
+        }
+    }
+
+    private func commitToDirectory(_ directory: URL) -> URL? {
+        guard !resolved else { return nil }
+        resolved = true
+        do {
+            let dest = try PendingScreenshotStore.commit(
+                pendingURL,
+                toDirectory: directory,
+                preferredName: originalName
+            )
+            onCommitPath(dest.path)
+            return dest
+        } catch {
+            NSLog("MacSeam: could not save screenshot: \(error)")
+            return nil
+        }
+    }
+
+    private func copyToClipboardAndDiscard() {
+        guard !resolved else { return }
+        if let image = NSImage(contentsOf: pendingURL) {
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.writeObjects([image])
+        }
+        resolved = true
+        PendingScreenshotStore.discard(pendingURL)
+        dismissPanel(animated: true, slideRight: false, completion: nil)
+    }
+
+    private func openMarkup() {
+        keepAndDismiss(animateRight: false, then: .open)
+    }
+
+    private func handleDragEnded(_ operation: NSDragOperation) {
+        if operation.contains(.delete) {
+            guard !resolved else { return }
+            resolved = true
+            // Finder/Dock already took the trash request; remove our pending copy if it remains.
+            if FileManager.default.fileExists(atPath: pendingURL.path) {
+                PendingScreenshotStore.discard(pendingURL)
+            }
+            dismissPanel(animated: true, slideRight: false, completion: nil)
+            return
+        }
+        if operation.contains(.move) {
+            // Dropped into a folder: the file left pending; do not also write to the save location.
+            guard !resolved else { return }
+            resolved = true
+            dismissPanel(animated: true, slideRight: false, completion: nil)
+            return
+        }
+        // Copy into an app: native still saves the file when the thumbnail goes away.
+        resumeDismissalIfNeeded()
+    }
+
+    // MARK: Context menu (native-like)
+
+    private func showContextMenu(from view: NSView, event: NSEvent) {
+        pauseDismissal()
+        let menu = NSMenu()
+
+        menu.addItem(menuItem("Markup", #selector(menuMarkup)))
+        menu.addItem(.separator())
+
+        menu.addItem(menuItem("Save to Desktop", #selector(menuSaveDesktop)))
+        menu.addItem(menuItem("Save to Documents", #selector(menuSaveDocuments)))
+        menu.addItem(menuItem("Save to Clipboard", #selector(menuSaveClipboard)))
+        menu.addItem(.separator())
+
+        menu.addItem(menuItem("Open with Preview", #selector(menuOpenPreview)))
+        menu.addItem(menuItem("Show in Finder", #selector(menuShowInFinder)))
+        menu.addItem(.separator())
+
+        let picker = NSSharingServicePicker(items: [pendingURL])
+        let share = picker.standardShareMenuItem
+        share.title = "Share"
+        menu.addItem(share)
+        menu.addItem(.separator())
+        menu.addItem(menuItem("Delete", #selector(menuDelete)))
+
+        NSMenu.popUpContextMenu(menu, with: event, for: view)
+        resumeDismissalIfNeeded()
+    }
+
+    private func menuItem(_ title: String, _ sel: Selector) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: sel, keyEquivalent: "")
+        item.target = self
+        return item
+    }
+
+    @objc private func menuMarkup() { openMarkup() }
+    @objc private func menuDelete() { discardAndDismiss() }
+    @objc private func menuSaveClipboard() { copyToClipboardAndDiscard() }
+    @objc private func menuShowInFinder() { keepAndDismiss(animateRight: false, then: .reveal) }
+
+    @objc private func menuSaveDesktop() {
+        let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first ?? saveDirectory
+        _ = commitToDirectory(desktop)
+        dismissPanel(animated: true, slideRight: false, completion: nil)
+    }
+
+    @objc private func menuSaveDocuments() {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first ?? saveDirectory
+        _ = commitToDirectory(docs)
+        dismissPanel(animated: true, slideRight: false, completion: nil)
+    }
+
+    @objc private func menuOpenPreview() {
+        guard let kept = commitToSaveDirectory() else { return }
+        dismissPanel(animated: true, slideRight: false) {
+            guard let preview = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Preview") else {
+                NSWorkspace.shared.open(kept)
+                return
+            }
+            let config = NSWorkspace.OpenConfiguration()
+            NSWorkspace.shared.open([kept], withApplicationAt: preview, configuration: config, completionHandler: nil)
+        }
+    }
+
+    // MARK: Panel lifecycle
+
+    private func dismissPanel(animated: Bool, slideRight: Bool, completion: (() -> Void)?) {
+        closing = true
+        dismissWork?.cancel()
+        dismissWork = nil
+        guard let panel else {
+            completion?()
+            finish()
+            return
+        }
+        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        guard animated, !reduce else {
+            panel.orderOut(nil)
+            completion?()
+            finish()
+            return
+        }
+        let end: NSRect
+        if slideRight {
+            end = panel.frame.offsetBy(dx: panel.frame.width + 40, dy: 0)
+        } else {
+            end = panel.frame.insetBy(dx: panel.frame.width * 0.12, dy: panel.frame.height * 0.12)
+                .offsetBy(dx: 18, dy: -18)
+        }
+        let content = panel.contentView
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = slideRight ? 0.22 : 0.28
+            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            panel.animator().alphaValue = 0
+            panel.animator().setFrame(end, display: true)
+            content?.animator().frame = NSRect(origin: .zero, size: end.size)
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                panel.orderOut(nil)
+                completion?()
+                self?.finish()
+            }
+        })
+    }
+
     func windowWillClose(_ notification: Notification) {
+        if !resolved {
+            _ = commitToSaveDirectory()
+        }
         finish()
     }
 
-    // MARK: Interaction
-
     private func setHovering(_ hovering: Bool) {
-        if hovering {
-            pauseDismissal()
-        } else {
-            resumeDismissalIfNeeded()
-        }
+        if hovering { pauseDismissal() } else { resumeDismissalIfNeeded() }
     }
 
     private func pauseDismissal() {
@@ -134,15 +339,10 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
         guard !closing, !paused else { return }
         dismissWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated { self?.dismiss(animated: true) }
+            MainActor.assumeIsolated { self?.keepAndDismiss(animateRight: false) }
         }
         dismissWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
-    }
-
-    private func openAndDismiss() {
-        NSWorkspace.shared.open(url)
-        dismiss(animated: true)
     }
 
     private func finish() {
@@ -150,12 +350,51 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
         dismissWork = nil
         panel?.delegate = nil
         panel = nil
+        content = nil
         onFinished(self)
+    }
+
+    private func animatePanel(
+        _ panel: NSPanel,
+        content: NSView,
+        to target: NSRect,
+        duration: CFTimeInterval,
+        completion: @escaping () -> Void
+    ) {
+        let start = panel.frame
+        let startTime = CACurrentMediaTime()
+
+        func progress(_ t: CGFloat) -> CGFloat {
+            let clamped = max(0, min(1, t))
+            let inv = 1 - clamped
+            return 1 - inv * inv * inv
+        }
+        func lerp(_ a: CGFloat, _ b: CGFloat, _ p: CGFloat) -> CGFloat { a + (b - a) * p }
+
+        func step() {
+            let t = CGFloat((CACurrentMediaTime() - startTime) / duration)
+            let p = progress(t)
+            let frame = NSRect(
+                x: lerp(start.origin.x, target.origin.x, p),
+                y: lerp(start.origin.y, target.origin.y, p),
+                width: lerp(start.width, target.width, p),
+                height: lerp(start.height, target.height, p)
+            )
+            panel.setFrame(frame, display: true)
+            content.frame = NSRect(origin: .zero, size: frame.size)
+            if t < 1 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60.0) { step() }
+            } else {
+                panel.setFrame(target, display: true)
+                content.frame = NSRect(origin: .zero, size: target.size)
+                completion()
+            }
+        }
+        step()
     }
 
     // MARK: Geometry
 
-    /// Native-ish size: longest side capped around 240pt, matching the system floating preview.
     static func thumbnailSize(for image: NSImage) -> NSSize {
         let maxSide: CGFloat = 240
         let size = image.size
@@ -177,19 +416,6 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
         )
     }
 
-    /// Starts near the capture area (AppKit coords) so the thumbnail can fly to the corner.
-    static func startFrame(captureRect: CGRect, size: NSSize) -> NSRect? {
-        let appKit = appKitRect(fromQuartz: captureRect)
-        guard !appKit.isNull else { return nil }
-        let centered = NSRect(
-            x: appKit.midX - size.width / 2,
-            y: appKit.midY - size.height / 2,
-            width: size.width,
-            height: size.height
-        )
-        return centered
-    }
-
     static func screen(for display: DisplayInfo) -> NSScreen? {
         NSScreen.screens.first { screen in
             let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
@@ -197,7 +423,6 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
         }
     }
 
-    /// Quartz global (top-left origin, y down) → AppKit global (bottom-left origin, y up).
     static func appKitRect(fromQuartz rect: CGRect) -> CGRect {
         let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
         return CGRect(
@@ -216,11 +441,14 @@ private final class ThumbnailContentView: NSView, NSDraggingSource {
     private let onHover: (Bool) -> Void
     private let onClick: () -> Void
     private let onDragBegan: () -> Void
-    private let onDragEnded: () -> Void
+    private let onDragEnded: (NSDragOperation) -> Void
+    private let onSwipeSave: () -> Void
+    private let onContextMenu: (NSView, NSEvent) -> Void
     private let fileURL: URL
     private var tracking: NSTrackingArea?
     private var mouseDownPoint: NSPoint?
     private var dragging = false
+    private var swiping = false
 
     init(
         image: NSImage,
@@ -228,24 +456,29 @@ private final class ThumbnailContentView: NSView, NSDraggingSource {
         onHover: @escaping (Bool) -> Void,
         onClick: @escaping () -> Void,
         onDragBegan: @escaping () -> Void,
-        onDragEnded: @escaping () -> Void,
+        onDragEnded: @escaping (NSDragOperation) -> Void,
+        onSwipeSave: @escaping () -> Void,
+        onContextMenu: @escaping (NSView, NSEvent) -> Void,
         fileURL: URL
     ) {
         self.onHover = onHover
         self.onClick = onClick
         self.onDragBegan = onDragBegan
         self.onDragEnded = onDragEnded
+        self.onSwipeSave = onSwipeSave
+        self.onContextMenu = onContextMenu
         self.fileURL = fileURL
         super.init(frame: NSRect(origin: .zero, size: size))
         wantsLayer = true
-        layer?.cornerRadius = 8
+        layer?.cornerRadius = 10
         layer?.masksToBounds = true
-        layer?.borderWidth = 1
-        layer?.borderColor = NSColor.white.withAlphaComponent(0.28).cgColor
-        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.12).cgColor
+        layer?.borderWidth = 0.5
+        layer?.borderColor = NSColor.white.withAlphaComponent(0.35).cgColor
+        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.08).cgColor
 
         imageView.image = image
         imageView.imageScaling = .scaleProportionallyUpOrDown
+        imageView.imageAlignment = .alignCenter
         imageView.frame = bounds
         imageView.autoresizingMask = [.width, .height]
         addSubview(imageView)
@@ -268,17 +501,43 @@ private final class ThumbnailContentView: NSView, NSDraggingSource {
     }
 
     override func mouseEntered(with event: NSEvent) { onHover(true) }
-    override func mouseExited(with event: NSEvent) { onHover(false) }
+    override func mouseExited(with event: NSEvent) {
+        if !swiping { onHover(false) }
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        onContextMenu(self, event)
+    }
 
     override func mouseDown(with event: NSEvent) {
-        mouseDownPoint = event.locationInWindow
+        mouseDownPoint = convert(event.locationInWindow, from: nil)
         dragging = false
+        swiping = false
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard let start = mouseDownPoint else { return }
-        let point = event.locationInWindow
-        let distance = hypot(point.x - start.x, point.y - start.y)
+        let point = convert(event.locationInWindow, from: nil)
+        let dx = point.x - start.x
+        let dy = point.y - start.y
+
+        // Native: swipe right to save and dismiss. Prefer that over drag when mostly horizontal.
+        if !dragging, !swiping, dx > 12, abs(dx) > abs(dy) * 1.4 {
+            swiping = true
+            onHover(true)
+        }
+        if swiping {
+            let offset = max(0, dx)
+            frameOriginHint(offset)
+            layer?.opacity = Float(max(0.25, 1 - offset / 160))
+            if dx > 90 {
+                mouseDownPoint = nil
+                onSwipeSave()
+            }
+            return
+        }
+
+        let distance = hypot(dx, dy)
         guard distance >= 4, !dragging else { return }
         dragging = true
         onDragBegan()
@@ -290,10 +549,25 @@ private final class ThumbnailContentView: NSView, NSDraggingSource {
     override func mouseUp(with event: NSEvent) {
         defer {
             mouseDownPoint = nil
+            layer?.opacity = 1
             dragging = false
+            swiping = false
+        }
+        if swiping {
+            // Released before the save threshold: snap back.
+            layer?.opacity = 1
+            layer?.transform = CATransform3DIdentity
+            onHover(false)
+            return
         }
         guard !dragging else { return }
         onClick()
+    }
+
+    private func frameOriginHint(_ dx: CGFloat) {
+        // Soft rubber-band feedback while swiping; window motion is applied on commit.
+        layer?.transform = CATransform3DMakeTranslation(dx * 0.35, 0, 0)
+        if dx == 0 { layer?.transform = CATransform3DIdentity }
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
@@ -301,9 +575,6 @@ private final class ThumbnailContentView: NSView, NSDraggingSource {
     }
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
-        if operation.contains(.delete) {
-            NSWorkspace.shared.recycle([fileURL]) { _, _ in }
-        }
-        onDragEnded()
+        onDragEnded(operation)
     }
 }

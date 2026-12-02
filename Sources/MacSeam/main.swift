@@ -11,7 +11,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         installMainMenu()
         model.start()
         statusController = StatusItemController(model: model) { [weak self] in self?.showSettings() }
-        if !model.accessibilityGranted { showSettings() }
+        if !model.accessibilityGranted || CommandLine.arguments.contains("--settings") {
+            showSettings()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

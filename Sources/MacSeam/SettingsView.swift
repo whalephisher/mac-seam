@@ -30,9 +30,9 @@ struct SettingsView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .padding(.horizontal, 20)
-            .padding(.top, 16)
-            .padding(.bottom, 12)
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+            .padding(.bottom, 8)
 
             Divider()
 
@@ -124,6 +124,8 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        // Grouped Form’s default top inset leaves a large empty band under the tab bar.
+        .padding(.top, -10)
     }
 
     private var permissionSection: some View {
@@ -169,7 +171,7 @@ struct SettingsView: View {
     }
 
     private var screenshotFooter: String {
-        "Shows a floating thumbnail on the display where the screenshot was taken. Uses your existing screenshot shortcuts and save location. While this is on, macOS’s own floating thumbnail is turned off so you don’t get two."
+        "Matches the native floating thumbnail on the display where you captured. The file is only saved when the thumbnail is kept (timeout, swipe right, click, or Save). Delete or Save to Clipboard discards the file. While this is on, macOS’s own thumbnail is turned off so you don’t get two."
     }
 
     // MARK: Boundaries
@@ -197,6 +199,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .padding(.top, -10)
     }
 
     private var boundariesFooter: String {
