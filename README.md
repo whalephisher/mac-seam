@@ -1,5 +1,11 @@
 # Mac Seam
 
+<p align="center">
+  <img src="Resources/app-icon.png" alt="Mac Seam icon" width="128" height="128">
+</p>
+
+[![CI](https://github.com/whalephisher/mac-seam/actions/workflows/ci.yml/badge.svg)](https://github.com/whalephisher/mac-seam/actions/workflows/ci.yml)
+
 Menu bar utility for multi-monitor Macs. Fixes a few gaps macOS leaves open.
 
 **Requirements:** macOS 13+, Accessibility permission. Offline, no dependencies, no network.
@@ -60,6 +66,8 @@ macOS ties that permission to the app's code signature. Without the dev certific
 
 Build details, self-tests, and how the engine works: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
+See [CHANGELOG.md](CHANGELOG.md) for version history. Current version: **0.1.0**.
+
 ## License
 
-[MIT](LICENSE) © whalephisherSee [CHANGELOG.md](CHANGELOG.md) for version history. Current version: **0.1.0**.
+[MIT](LICENSE) © whalephisher
