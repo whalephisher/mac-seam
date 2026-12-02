@@ -34,7 +34,8 @@ func runDockChecks() -> Bool {
     var count: UInt32 = 0
     CGGetActiveDisplayList(16, &ids, &count)
     let frames = ids.prefix(Int(count)).map { CGDisplayBounds($0) }
-    guard frames.count > 1, let hid = HIDPointer() else { print("need 2+ displays"); return false }
+    guard frames.count > 1 else { print("need 2+ displays"); return false }
+    let hid = HIDPointer()
     guard let original = host(frames) else { print("cannot find the Dock (auto-hide on?)"); return false }
     print("displays: \(frames)")
     print("Dock is on display \(original): \(frames[original])")

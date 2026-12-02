@@ -1,3 +1,4 @@
+import AppKit
 import MacSeamCore
 import SwiftUI
 
@@ -18,6 +19,10 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 struct SettingsView: View {
     @ObservedObject var model: AppModel
 
+    private var needsPermissionBanner: Bool {
+        !model.accessibilityGranted || model.tapFailed
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             Picker("Section", selection: Binding(
@@ -31,32 +36,67 @@ struct SettingsView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .padding(.horizontal, 20)
-            .padding(.top, 16)
+            .padding(.top, 14)
             .padding(.bottom, 12)
+            // Keep the control above page content so Form never steals its clicks.
+            .zIndex(1)
 
             Divider()
 
+            if needsPermissionBanner, model.settingsTab == .general {
+                permissionBanner
+                Divider()
+            }
+
             Group {
                 switch model.settingsTab {
-                case .general: generalPage
-                case .boundaries: boundariesPage
+                case .general:
+                    generalPage
+                case .boundaries:
+                    boundariesPage
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
-        .frame(minWidth: 560, minHeight: 520)
+        .frame(width: 560, height: 520)
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear { model.refreshDockHost() }
     }
 
-    // MARK: General (login + dock)
+    // MARK: Permission
+
+    private var permissionBanner: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(
+                model.tapFailed ? "Accessibility permission wasn’t accepted" : "Accessibility access required",
+                systemImage: "exclamationmark.triangle.fill"
+            )
+            .foregroundStyle(.orange)
+            .font(.body.weight(.medium))
+
+            Text(model.tapFailed
+                ? "Mac Seam is listed as on, but macOS rejected it. Remove it from Privacy & Security → Accessibility, then add this build again."
+                : "Needed for Dock locking and display boundaries. Nothing is read from the keyboard or screen.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 10) {
+                Button("Grant Access…") { model.requestAccessibility() }
+                Button("Open System Settings") { model.openAccessibilitySettings() }
+                    .buttonStyle(.link)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(Color.orange.opacity(0.06))
+    }
+
+    // MARK: General
 
     private var generalPage: some View {
         Form {
-            if !model.accessibilityGranted || model.tapFailed {
-                permissionSection
-            }
-
             Section {
                 Toggle("Launch at login", isOn: Binding(
                     get: { model.launchAtLogin },
@@ -64,6 +104,26 @@ struct SettingsView: View {
                 ))
             } footer: {
                 leadingFooter("Hold ⌃⌥ to temporarily bypass Mac Seam.")
+            }
+
+            Section {
+                Toggle("Floating Screenshot Fix", isOn: Binding(
+                    get: { model.settings.floatingScreenshotFixEnabled },
+                    set: { model.setFloatingScreenshotFix($0) }
+                ))
+
+                if model.settings.floatingScreenshotFixEnabled {
+                    Stepper(value: Binding(
+                        get: { Int(model.settings.floatingScreenshotDurationSeconds.rounded()) },
+                        set: { model.setFloatingScreenshotDuration(Double($0)) }
+                    ), in: 1...30) {
+                        Text("Thumbnail duration: \(Int(model.settings.floatingScreenshotDurationSeconds.rounded()))s")
+                    }
+                }
+            } header: {
+                Text("Screenshots")
+            } footer: {
+                leadingFooter(screenshotFooter)
             }
 
             Section {
@@ -90,7 +150,7 @@ struct SettingsView: View {
                     Text(dockStatus)
                         .font(.callout)
                         .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
 
                     if let host = model.dockHost, host.uuid != model.dockTarget?.uuid {
@@ -104,31 +164,9 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-    }
-
-    private var permissionSection: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 10) {
-                Label(
-                    model.tapFailed ? "Accessibility permission wasn’t accepted" : "Accessibility access required",
-                    systemImage: "exclamationmark.triangle.fill"
-                )
-                .foregroundStyle(.orange)
-                Text(model.tapFailed
-                    ? "Mac Seam is listed as on, but macOS rejected it. Remove it from Privacy & Security → Accessibility, then add this build again."
-                    : "Needed so Mac Seam can adjust pointer movement across displays. Nothing is read from the keyboard or screen, and nothing leaves this Mac.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 8) {
-                    Button("Grant Access…") { model.requestAccessibility() }
-                    Button("Open System Settings") { model.openAccessibilitySettings() }
-                        .buttonStyle(.link)
-                }
-            }
-            .padding(.vertical, 2)
-        }
+        // Pull content up under the segmented control without overlapping it
+        // (Form lives in its own frame below the divider).
+        .padding(.top, -6)
     }
 
     private var dockStatus: String {
@@ -148,6 +186,10 @@ struct SettingsView: View {
         return "macOS moves the Dock when the pointer hits another display’s Dock edge. Mac Seam keeps it on the display you choose."
     }
 
+    private var screenshotFooter: String {
+        "Thumbnail on the capture display. File saves when kept (timeout, swipe right, click, or Save); Delete discards it. Turns off macOS’s own thumbnail while enabled."
+    }
+
     // MARK: Boundaries
 
     private var boundariesPage: some View {
@@ -162,7 +204,7 @@ struct SettingsView: View {
                     Text("Connect a second display to edit boundaries.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     ArrangementEditor(model: model)
@@ -173,6 +215,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .padding(.top, -6)
     }
 
     private var boundariesFooter: String {
@@ -184,7 +227,10 @@ struct SettingsView: View {
 
     private func leadingFooter(_ text: String) -> some View {
         Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
             .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
