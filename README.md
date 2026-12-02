@@ -1,5 +1,7 @@
 # Mac Seam
 
+[![CI](https://github.com/whalephisher/mac-seam/actions/workflows/ci.yml/badge.svg)](https://github.com/whalephisher/mac-seam/actions/workflows/ci.yml)
+
 Menu bar utility for multi-monitor Macs. Fixes a few gaps macOS leaves open.
 
 **Requirements:** macOS 13+, Accessibility permission. Offline, no dependencies, no network.

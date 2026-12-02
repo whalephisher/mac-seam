@@ -83,7 +83,9 @@ Keep `main` releasable. Do not commit feature or docs work straight onto `main`.
 3. Merge the PR, then delete the branch.
 4. Tag releases on `main` only (`v0.1.0`, …).
 
-`develop` exists from earlier work. Prefer short-lived feature branches into `main` unless you explicitly want an integration branch again. No CI yet; add a macOS Action later if you want automatic `swift build` / `MacSeamSelfTest engine` on PRs.
+`develop` exists from earlier work. Prefer short-lived feature branches into `main` unless you explicitly want an integration branch again.
+
+CI (`.github/workflows/ci.yml`) runs on pushes and PRs to `main`: `swift build` and `swift run MacSeamSelfTest engine`. Live, dock, and boundary checks stay local.
 
 ## Versioning
 
