@@ -187,7 +187,7 @@ struct SettingsView: View {
     }
 
     private var screenshotFooter: String {
-        "Thumbnail on the capture display. File saves when kept (timeout, swipe right, click, or Save); Delete discards it. Turns off macOS’s own thumbnail while enabled."
+        "Matches native thumbnail chrome and menu on the capture display. File saves when kept (timeout, swipe right, click, Markup, Close, or Save); Delete and Save to Clipboard discard it. Turns off macOS’s own thumbnail while enabled."
     }
 
     // MARK: Boundaries

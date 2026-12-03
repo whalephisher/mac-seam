@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Floating screenshot thumbnail matched to measured native macOS chrome (200×116 envelope, 4pt white border, 12pt corner insets)
+- Context menu order and items aligned with native Screenshot UI (Mail/Preview/Photos, Markup/Close; Share removed)
+- App drag-drop discards the pending file instead of lingering and saving; new captures replace the previous card
+
+### Fixed
+
+- Thumbnail dismiss timer no longer restarts while the pointer is still over the card after the context menu closes
+
 ## [0.1.1] - 2026-12-02
 
 ### Fixed

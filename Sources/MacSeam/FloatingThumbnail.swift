@@ -2,8 +2,22 @@ import AppKit
 import QuartzCore
 
 /// One floating screenshot thumbnail. Stages the file until keep/discard so behaviour matches native macOS.
+///
+/// Visual constants and menu order are from measured native Screenshot UI on macOS 27.2.1
+/// (see `.local/screenshot-native-reference/`).
 @MainActor
-final class FloatingThumbnailController: NSObject, NSWindowDelegate, NSSharingServicePickerDelegate, NSSharingServiceDelegate {
+final class FloatingThumbnailController: NSObject, NSWindowDelegate {
+    /// Outer envelope including the opaque white border (measured native landscape card).
+    static let maxOuterWidth: CGFloat = 200
+    static let maxOuterHeight: CGFloat = 116
+    /// Opaque white frame around the preview (measured ~4pt all sides).
+    static let borderWidth: CGFloat = 4
+    /// Outer corner radius of the card (contour fit ~3–4pt).
+    static let cornerRadius: CGFloat = 4
+    /// Distance from display edges (measured 12pt on 1080p @1x).
+    static let rightPad: CGFloat = 12
+    static let bottomPad: CGFloat = 12
+
     private let pendingURL: URL
     private let originalName: String
     private let saveDirectory: URL
@@ -15,11 +29,9 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate, NSSharingSe
     private var content: ThumbnailContentView?
     private var dismissWork: DispatchWorkItem?
     private var paused = false
+    private var pointerInside = false
     private var closing = false
     private var resolved = false
-    /// Must outlive the context menu; `standardShareMenuItem` alone does not retain the picker.
-    private var sharePicker: NSSharingServicePicker?
-    private var sharingInProgress = false
 
     init(
         pendingURL: URL,
@@ -114,6 +126,7 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate, NSSharingSe
         case none
         case open
         case reveal
+        case openApp(bundleID: String)
     }
 
     private func keepAndDismiss(animateRight: Bool, animated: Bool = true, then followUp: FollowUp = .none) {
@@ -125,6 +138,8 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate, NSSharingSe
             case .none: break
             case .open: NSWorkspace.shared.open(kept)
             case .reveal: NSWorkspace.shared.activateFileViewerSelecting([kept])
+            case .openApp(let bundleID):
+                Self.open(kept, bundleID: bundleID)
             }
         }
     }
@@ -183,6 +198,7 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate, NSSharingSe
     }
 
     private func openMarkup() {
+        // Native opens Screenshot’s Markup UI. Closest public stand-in: keep + open (Preview/default).
         keepAndDismiss(animateRight: false, then: .open)
     }
 
@@ -204,42 +220,45 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate, NSSharingSe
             dismissPanel(animated: true, slideRight: false, completion: nil)
             return
         }
-        // Copy into an app: native still saves the file when the thumbnail goes away.
+        if operation != [] {
+            // Copy into an app: native dismisses and does not write a save-folder file.
+            guard !resolved else { return }
+            resolved = true
+            if FileManager.default.fileExists(atPath: pendingURL.path) {
+                PendingScreenshotStore.discard(pendingURL)
+            }
+            dismissPanel(animated: true, slideRight: false, completion: nil)
+            return
+        }
+        // Drag cancelled.
         resumeDismissalIfNeeded()
     }
 
-    // MARK: Context menu (native-like)
+    // MARK: Context menu (measured native order on macOS 27.2.1)
 
     private func showContextMenu(from view: NSView, event: NSEvent) {
         pauseDismissal()
         let menu = NSMenu()
-
-        menu.addItem(menuItem("Markup", #selector(menuMarkup)))
-        menu.addItem(.separator())
 
         menu.addItem(menuItem("Save to Desktop", #selector(menuSaveDesktop)))
         menu.addItem(menuItem("Save to Documents", #selector(menuSaveDocuments)))
         menu.addItem(menuItem("Save to Clipboard", #selector(menuSaveClipboard)))
         menu.addItem(.separator())
 
-        menu.addItem(menuItem("Open with Preview", #selector(menuOpenPreview)))
-        menu.addItem(menuItem("Show in Finder", #selector(menuShowInFinder)))
+        menu.addItem(menuItem("Open in Mail", #selector(menuOpenMail)))
+        menu.addItem(menuItem("Open in Preview", #selector(menuOpenPreview)))
+        menu.addItem(menuItem("Open in Photos", #selector(menuOpenPhotos)))
         menu.addItem(.separator())
 
-        // Do not use standardShareMenuItem here: the picker is released when the
-        // popup returns, and share sheets that present after the menu never appear.
-        // Also reuse the system Share title/icon from a throwaway picker item.
-        let sharePrototype = NSSharingServicePicker(items: [pendingURL]).standardShareMenuItem
-        let share = menuItem(sharePrototype.title.isEmpty ? "Share" : sharePrototype.title, #selector(menuShare))
-        if let image = sharePrototype.image { share.image = image }
-        menu.addItem(share)
-        menu.addItem(.separator())
+        menu.addItem(menuItem("Show in Finder", #selector(menuShowInFinder)))
         menu.addItem(menuItem("Delete", #selector(menuDelete)))
+        menu.addItem(.separator())
+
+        menu.addItem(menuItem("Markup", #selector(menuMarkup)))
+        menu.addItem(menuItem("Close", #selector(menuClose)))
 
         NSMenu.popUpContextMenu(menu, with: event, for: view)
-        if !sharingInProgress {
-            resumeDismissalIfNeeded()
-        }
+        resumeDismissalIfNeeded()
     }
 
     private func menuItem(_ title: String, _ sel: Selector) -> NSMenuItem {
@@ -252,62 +271,7 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate, NSSharingSe
     @objc private func menuDelete() { discardAndDismiss() }
     @objc private func menuSaveClipboard() { copyToClipboardAndDiscard() }
     @objc private func menuShowInFinder() { keepAndDismiss(animateRight: false, then: .reveal) }
-
-    @objc private func menuShare() {
-        guard content != nil else { return }
-        sharingInProgress = true
-        pauseDismissal()
-        let picker = NSSharingServicePicker(items: [pendingURL])
-        picker.delegate = self
-        sharePicker = picker
-        // Present after the context menu finishes tearing down.
-        DispatchQueue.main.async { [weak self] in
-            guard let self, let content = self.content, self.sharePicker === picker else { return }
-            picker.show(relativeTo: content.bounds, of: content, preferredEdge: .minY)
-        }
-    }
-
-    // MARK: Sharing
-
-    nonisolated func sharingServicePicker(
-        _ sharingServicePicker: NSSharingServicePicker,
-        didChoose service: NSSharingService?
-    ) {
-        MainActor.assumeIsolated {
-            if service == nil {
-                sharingInProgress = false
-                sharePicker = nil
-                resumeDismissalIfNeeded()
-            }
-        }
-    }
-
-    nonisolated func sharingServicePicker(
-        _ sharingServicePicker: NSSharingServicePicker,
-        delegateFor sharingService: NSSharingService
-    ) -> (any NSSharingServiceDelegate)? {
-        MainActor.assumeIsolated { self }
-    }
-
-    nonisolated func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) {
-        MainActor.assumeIsolated {
-            sharingInProgress = false
-            sharePicker = nil
-            keepAndDismiss(animateRight: false)
-        }
-    }
-
-    nonisolated func sharingService(
-        _ sharingService: NSSharingService,
-        didFailToShareItems items: [Any],
-        error: Error
-    ) {
-        MainActor.assumeIsolated {
-            sharingInProgress = false
-            sharePicker = nil
-            resumeDismissalIfNeeded()
-        }
-    }
+    @objc private func menuClose() { keepAndDismiss(animateRight: false) }
 
     @objc private func menuSaveDesktop() {
         let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first ?? saveDirectory
@@ -322,15 +286,24 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate, NSSharingSe
     }
 
     @objc private func menuOpenPreview() {
-        guard let kept = commitToSaveDirectory() else { return }
-        dismissPanel(animated: true, slideRight: false) {
-            guard let preview = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Preview") else {
-                NSWorkspace.shared.open(kept)
-                return
-            }
-            let config = NSWorkspace.OpenConfiguration()
-            NSWorkspace.shared.open([kept], withApplicationAt: preview, configuration: config, completionHandler: nil)
+        keepAndDismiss(animateRight: false, then: .openApp(bundleID: "com.apple.Preview"))
+    }
+
+    @objc private func menuOpenMail() {
+        keepAndDismiss(animateRight: false, then: .openApp(bundleID: "com.apple.mail"))
+    }
+
+    @objc private func menuOpenPhotos() {
+        keepAndDismiss(animateRight: false, then: .openApp(bundleID: "com.apple.Photos"))
+    }
+
+    private static func open(_ url: URL, bundleID: String) {
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            NSWorkspace.shared.open(url)
+            return
         }
+        let config = NSWorkspace.OpenConfiguration()
+        NSWorkspace.shared.open([url], withApplicationAt: app, configuration: config, completionHandler: nil)
     }
 
     // MARK: Panel lifecycle
@@ -382,7 +355,12 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate, NSSharingSe
     }
 
     private func setHovering(_ hovering: Bool) {
-        if hovering { pauseDismissal() } else { resumeDismissalIfNeeded() }
+        pointerInside = hovering
+        if hovering {
+            pauseDismissal()
+        } else {
+            resumeDismissalIfNeeded()
+        }
     }
 
     private func pauseDismissal() {
@@ -392,6 +370,13 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate, NSSharingSe
     }
 
     private func resumeDismissalIfNeeded() {
+        // Native stays paused while the pointer is still on the card (e.g. after menu dismiss).
+        if pointerInside {
+            paused = true
+            dismissWork?.cancel()
+            dismissWork = nil
+            return
+        }
         paused = false
         scheduleDismissal()
     }
@@ -461,10 +446,10 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate, NSSharingSe
 
     // MARK: Geometry
 
-    /// Aspect-fit into a ~180×112 envelope (common match for the system floating preview card).
+    /// Aspect-fit into the measured native outer envelope (200×116), including the white border.
     static func thumbnailSize(for image: NSImage) -> NSSize {
-        let maxWidth: CGFloat = 180
-        let maxHeight: CGFloat = 112
+        let maxWidth = maxOuterWidth
+        let maxHeight = maxOuterHeight
         let size = image.size
         guard size.width > 0, size.height > 0 else { return NSSize(width: maxWidth, height: maxHeight) }
         let scale = min(maxWidth / size.width, maxHeight / size.height, 1)
@@ -480,9 +465,6 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate, NSSharingSe
     static func targetFrame(size: NSSize, display: DisplayInfo, stackIndex: Int = 0) -> NSRect {
         let screen = screen(for: display) ?? NSScreen.main
         let bounds = screen?.frame ?? NSRect(x: 0, y: 0, width: 800, height: 600)
-        // Native hugs the corner; keep only a thin inset so the card overlaps the Dock like macOS.
-        let rightPad: CGFloat = 14
-        let bottomPad: CGFloat = 10
         let stackGap: CGFloat = 8
         return NSRect(
             x: bounds.maxX - size.width - rightPad,
@@ -567,22 +549,30 @@ private final class ThumbnailContentView: NSView, NSDraggingSource {
         self.fileURL = fileURL
         super.init(frame: NSRect(origin: .zero, size: size))
         wantsLayer = true
-        layer?.cornerRadius = 10
+        let border = FloatingThumbnailController.borderWidth
+        let radius = FloatingThumbnailController.cornerRadius
+        layer?.cornerRadius = radius
         layer?.masksToBounds = true
-        layer?.borderWidth = 0.5
-        layer?.borderColor = NSColor.white.withAlphaComponent(0.35).cgColor
-        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.08).cgColor
+        layer?.borderWidth = border
+        layer?.borderColor = NSColor.white.cgColor
+        layer?.backgroundColor = NSColor.black.cgColor
 
         imageView.image = image
         imageView.imageScaling = .scaleProportionallyUpOrDown
         imageView.imageAlignment = .alignCenter
-        imageView.frame = bounds
+        imageView.frame = bounds.insetBy(dx: border, dy: border)
         imageView.autoresizingMask = [.width, .height]
         addSubview(imageView)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layout() {
+        super.layout()
+        let border = FloatingThumbnailController.borderWidth
+        imageView.frame = bounds.insetBy(dx: border, dy: border)
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
