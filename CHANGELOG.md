@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-03
+
 ### Changed
 
 - Floating screenshot thumbnail matched to measured native macOS chrome (200×116 envelope, 4pt white border, 12pt corner insets)
