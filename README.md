@@ -20,7 +20,7 @@ Menu bar utility for multi-monitor Macs. Fixes a few gaps macOS leaves open.
 
 ### Download
 
-1. Download the app zip from the [v0.1.1 release](https://github.com/whalephisher/mac-seam/releases/tag/v0.1.1) (`Mac.Seam.app.zip`).
+1. Download the app zip from the [v0.1.2 release](https://github.com/whalephisher/mac-seam/releases/tag/v0.1.2) (`Mac.Seam.app.zip`).
 2. Unzip, move **Mac Seam.app** wherever you like (Applications is fine).
 3. Open it. If Gatekeeper blocks it (expected without Apple notarization): right-click the app → **Open** → **Open**.
 4. Grant Accessibility in **System Settings → Privacy & Security → Accessibility**.
@@ -66,7 +66,7 @@ macOS ties that permission to the app's code signature. Without the dev certific
 
 Build details, self-tests, and how the engine works: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
-See [CHANGELOG.md](CHANGELOG.md) for version history. Current version: **0.1.1**.
+See [CHANGELOG.md](CHANGELOG.md) for version history. Current version: **0.1.2**.
 
 ## License
 

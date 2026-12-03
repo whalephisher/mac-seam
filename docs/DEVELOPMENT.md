@@ -82,6 +82,8 @@ Hold **Control + Option** to bypass Dock locking and boundary warping.
 
 When enabled, Mac Seam turns off macOS's own floating thumbnail (and restores it when the feature is turned off), watches the screenshot save folder, reads `kMDItemScreenCaptureGlobalRect` to find which display was captured, and shows a non-activating preview there. Shortcuts and save location stay under macOS control.
 
+Visual size, border, insets, menu order, and keep/discard rules track measured native Screenshot UI (see local lock-in notes under `.local/screenshot-native-reference/` when present). Click/Markup still opens via Workspace (typically Preview) rather than private Screenshot Markup UI.
+
 ## Git workflow
 
 Keep `main` releasable. Do not commit feature or docs work straight onto `main`.
