@@ -28,6 +28,12 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
     private var content: ThumbnailContentView?
     private var dismissWork: DispatchWorkItem?
+    private var deferredDiscardWork: DispatchWorkItem?
+    /// Readable temp copy used for the active drag (Electron apps need a real file URL).
+    private var activeDragFileURL: URL?
+    /// Remaining linger time when dismissal was paused (hover / menu). Nil means use full `duration`.
+    private var remainingDismissDelay: TimeInterval?
+    private var dismissDeadline: Date?
     private var paused = false
     private var pointerInside = false
     private var closing = false
@@ -64,6 +70,7 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
             onHover: { [weak self] hovering in self?.setHovering(hovering) },
             onClick: { [weak self] in self?.openMarkup() },
             onDragBegan: { [weak self] in self?.pauseDismissal() },
+            onDragFileReady: { [weak self] url in self?.activeDragFileURL = url },
             onDragEnded: { [weak self] op in self?.handleDragEnded(op) },
             onSwipeSave: { [weak self] in self?.keepAndDismiss(animateRight: true) },
             onContextMenu: { [weak self] view, event in self?.showContextMenu(from: view, event: event) },
@@ -147,6 +154,7 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
     private func discardAndDismiss() {
         guard !closing else { return }
         resolved = true
+        cancelDeferredDiscard()
         PendingScreenshotStore.discard(pendingURL)
         dismissPanel(animated: true, slideRight: false, completion: nil)
     }
@@ -154,6 +162,7 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
     private func commitToSaveDirectory() -> URL? {
         guard !resolved else { return nil }
         resolved = true
+        cancelDeferredDiscard()
         do {
             let dest = try PendingScreenshotStore.commit(
                 pendingURL,
@@ -171,6 +180,7 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
     private func commitToDirectory(_ directory: URL) -> URL? {
         guard !resolved else { return nil }
         resolved = true
+        cancelDeferredDiscard()
         do {
             let dest = try PendingScreenshotStore.commit(
                 pendingURL,
@@ -193,6 +203,7 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
             pb.writeObjects([image])
         }
         resolved = true
+        cancelDeferredDiscard()
         PendingScreenshotStore.discard(pendingURL)
         dismissPanel(animated: true, slideRight: false, completion: nil)
     }
@@ -206,6 +217,8 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
         if operation.contains(.delete) {
             guard !resolved else { return }
             resolved = true
+            cancelDeferredDiscard()
+            cleanupDragFile()
             // Finder/Dock already took the trash request; remove our pending copy if it remains.
             if FileManager.default.fileExists(atPath: pendingURL.path) {
                 PendingScreenshotStore.discard(pendingURL)
@@ -213,25 +226,51 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
             dismissPanel(animated: true, slideRight: false, completion: nil)
             return
         }
-        if operation.contains(.move) {
-            // Dropped into a folder: the file left pending; do not also write to the save location.
+        if operation.contains(.move) || operation != [] {
+            // Drop into Finder or an app. Native dismisses without writing the default save folder.
+            // Leave the drag temp file around briefly so Electron/web receivers can finish reading it.
             guard !resolved else { return }
             resolved = true
+            scheduleDeferredDiscard()
             dismissPanel(animated: true, slideRight: false, completion: nil)
             return
         }
-        if operation != [] {
-            // Copy into an app: native dismisses and does not write a save-folder file.
-            guard !resolved else { return }
-            resolved = true
-            if FileManager.default.fileExists(atPath: pendingURL.path) {
-                PendingScreenshotStore.discard(pendingURL)
+        // Drag cancelled / rejected: dismiss once you pick the thumbnail up.
+        // Linger timer is only for idle reaction time, not for hanging around after a drag.
+        cleanupDragFile()
+        keepAndDismiss(animateRight: false)
+    }
+
+    private func scheduleDeferredDiscard() {
+        deferredDiscardWork?.cancel()
+        let pending = pendingURL
+        let dragFile = activeDragFileURL
+        let work = DispatchWorkItem { [weak self] in
+            if FileManager.default.fileExists(atPath: pending.path) {
+                PendingScreenshotStore.discard(pending)
             }
-            dismissPanel(animated: true, slideRight: false, completion: nil)
-            return
+            if let dragFile {
+                ScreenshotDragStaging.cleanup(dragFile)
+            }
+            self?.activeDragFileURL = nil
+            self?.deferredDiscardWork = nil
         }
-        // Drag cancelled.
-        resumeDismissalIfNeeded()
+        deferredDiscardWork = work
+        // Electron chat composers often read the path after dragEnded.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: work)
+    }
+
+    private func cancelDeferredDiscard() {
+        deferredDiscardWork?.cancel()
+        deferredDiscardWork = nil
+        cleanupDragFile()
+    }
+
+    private func cleanupDragFile() {
+        if let activeDragFileURL {
+            ScreenshotDragStaging.cleanup(activeDragFileURL)
+        }
+        activeDragFileURL = nil
     }
 
     // MARK: Context menu (measured native order on macOS 27.2.1)
@@ -258,6 +297,7 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
         menu.addItem(menuItem("Close", #selector(menuClose)))
 
         NSMenu.popUpContextMenu(menu, with: event, for: view)
+        // Menu action handlers dismiss themselves. Cancelled menu: resume linger if pointer left.
         resumeDismissalIfNeeded()
     }
 
@@ -365,16 +405,21 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
 
     private func pauseDismissal() {
         paused = true
+        if let deadline = dismissDeadline {
+            remainingDismissDelay = max(0.35, deadline.timeIntervalSinceNow)
+        }
         dismissWork?.cancel()
         dismissWork = nil
+        dismissDeadline = nil
     }
 
     private func resumeDismissalIfNeeded() {
-        // Native stays paused while the pointer is still on the card (e.g. after menu dismiss).
+        // Hover only pauses the linger clock; it is not a consuming interaction.
         if pointerInside {
             paused = true
             dismissWork?.cancel()
             dismissWork = nil
+            dismissDeadline = nil
             return
         }
         paused = false
@@ -384,11 +429,14 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
     private func scheduleDismissal() {
         guard !closing, !paused else { return }
         dismissWork?.cancel()
+        let delay = remainingDismissDelay ?? duration
+        remainingDismissDelay = nil
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated { self?.keepAndDismiss(animateRight: false) }
         }
         dismissWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
+        dismissDeadline = Date().addingTimeInterval(delay)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     private func finish() {
@@ -515,11 +563,31 @@ private final class ThumbnailPanel: NSPanel {
 
 // MARK: - Content view
 
+/// Temp copies for drag-and-drop. Electron/Chromium chat UIs accept real file URLs;
+/// they generally ignore `NSFilePromiseProvider`, and Application Support paths are flaky.
+private enum ScreenshotDragStaging {
+    static func makeDragCopy(of source: URL) throws -> URL {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("MacSeamDrag", isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let dest = root.appendingPathComponent(source.lastPathComponent)
+        try FileManager.default.copyItem(at: source, to: dest)
+        return dest
+    }
+
+    static func cleanup(_ fileURL: URL) {
+        let folder = fileURL.deletingLastPathComponent()
+        try? FileManager.default.removeItem(at: folder)
+    }
+}
+
 private final class ThumbnailContentView: NSView, NSDraggingSource {
     private let imageView = NSImageView()
     private let onHover: (Bool) -> Void
     private let onClick: () -> Void
     private let onDragBegan: () -> Void
+    private let onDragFileReady: (URL) -> Void
     private let onDragEnded: (NSDragOperation) -> Void
     private let onSwipeSave: () -> Void
     private let onContextMenu: (NSView, NSEvent) -> Void
@@ -528,6 +596,7 @@ private final class ThumbnailContentView: NSView, NSDraggingSource {
     private var mouseDownPoint: NSPoint?
     private var dragging = false
     private var swiping = false
+    private var dragFileURL: URL?
 
     init(
         image: NSImage,
@@ -535,6 +604,7 @@ private final class ThumbnailContentView: NSView, NSDraggingSource {
         onHover: @escaping (Bool) -> Void,
         onClick: @escaping () -> Void,
         onDragBegan: @escaping () -> Void,
+        onDragFileReady: @escaping (URL) -> Void,
         onDragEnded: @escaping (NSDragOperation) -> Void,
         onSwipeSave: @escaping () -> Void,
         onContextMenu: @escaping (NSView, NSEvent) -> Void,
@@ -543,6 +613,7 @@ private final class ThumbnailContentView: NSView, NSDraggingSource {
         self.onHover = onHover
         self.onClick = onClick
         self.onDragBegan = onDragBegan
+        self.onDragFileReady = onDragFileReady
         self.onDragEnded = onDragEnded
         self.onSwipeSave = onSwipeSave
         self.onContextMenu = onContextMenu
@@ -628,7 +699,20 @@ private final class ThumbnailContentView: NSView, NSDraggingSource {
         guard distance >= 4, !dragging else { return }
         dragging = true
         onDragBegan()
-        let item = NSDraggingItem(pasteboardWriter: fileURL as NSURL)
+
+        // Electron chats (Cursor, browsers) need a real file URL, not a file promise.
+        // Copy out of Application Support into a temp path they can read.
+        let dragURL: URL
+        do {
+            dragURL = try ScreenshotDragStaging.makeDragCopy(of: fileURL)
+        } catch {
+            NSLog("MacSeam: could not stage drag file: \(error)")
+            dragging = false
+            return
+        }
+        dragFileURL = dragURL
+        onDragFileReady(dragURL)
+        let item = NSDraggingItem(pasteboardWriter: dragURL as NSURL)
         item.setDraggingFrame(bounds, contents: imageView.image)
         beginDraggingSession(with: [item], event: event, source: self)
     }
@@ -658,7 +742,24 @@ private final class ThumbnailContentView: NSView, NSDraggingSource {
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        // Prefer copy so chat/web targets accept the drop; still allow Finder move/delete.
         context == .outsideApplication ? [.copy, .move, .delete] : []
+    }
+
+    func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {
+        let pb = session.draggingPasteboard
+        // Chromium looks for NSFilenamesPboardType; reinforce the file URL writer.
+        if let dragFileURL {
+            pb.setPropertyList([dragFileURL.path], forType: .init("NSFilenamesPboardType"))
+            pb.setString(dragFileURL.absoluteString, forType: .fileURL)
+        }
+        guard let image = imageView.image,
+              let tiff = image.tiffRepresentation else { return }
+        pb.setData(tiff, forType: .tiff)
+        if let rep = NSBitmapImageRep(data: tiff),
+           let png = rep.representation(using: .png, properties: [:]) {
+            pb.setData(png, forType: .png)
+        }
     }
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
