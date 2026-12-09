@@ -8,7 +8,8 @@ final class FloatingScreenshotFix {
     private let watcher = ScreenshotWatcher()
     private var thumbnails: [FloatingThumbnailController] = []
     private var enabled = false
-    private var duration: TimeInterval = 8
+    /// Native idle lifetime measures ~5.3–5.9s; settings default is 5.
+    private var duration: TimeInterval = 5
     private var displays: [DisplayInfo] = []
     private var signalSources: [DispatchSourceSignal] = []
     /// Paths we just committed, so the folder watcher does not open a second thumbnail for them.
@@ -101,7 +102,12 @@ final class FloatingScreenshotFix {
             return
         }
 
-        let stackIndex = thumbnails.count
+        // Native shows a single floating card; a new capture replaces the previous one.
+        for thumb in thumbnails {
+            thumb.forceKeep()
+        }
+        thumbnails.removeAll()
+
         let controller = FloatingThumbnailController(
             pendingURL: pending,
             originalName: originalName,
@@ -113,7 +119,7 @@ final class FloatingScreenshotFix {
             }
         )
         thumbnails.append(controller)
-        controller.show(on: display, stackIndex: stackIndex)
+        controller.show(on: display, stackIndex: 0)
     }
 
     private func installSignalRestore() {

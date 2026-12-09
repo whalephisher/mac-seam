@@ -1,61 +1,73 @@
 # Mac Seam
 
-A small menu bar utility for multi-monitor Macs. Three independent features:
+<p align="center">
+  <img src="Resources/app-icon.png" alt="Mac Seam icon" width="128" height="128">
+</p>
 
-- **Dock locking**: keeps the native Dock on the display you pick.
-- **Virtual display boundaries**: lets the cursor cross between displays whose edges don't line up, by extending a display's boundary for cursor purposes only. Resolution and rendering are untouched.
-- **Floating Screenshot Fix**: shows the floating screenshot thumbnail on the display where the capture was taken (macOS often pins it to the primary display).
+[![CI](https://github.com/whalephisher/mac-seam/actions/workflows/ci.yml/badge.svg)](https://github.com/whalephisher/mac-seam/actions/workflows/ci.yml)
 
-Needs macOS 13+ and the Accessibility permission. Works offline, no dependencies, no network.
+Menu bar utility for multi-monitor Macs. Fixes a few gaps macOS leaves open.
 
-## Build and run
+**Requirements:** macOS 13+, Accessibility permission. Offline, no dependencies, no network.
 
-Only the Command Line Tools are needed (no Xcode).
+## Features
+
+- **Dock locking** — keeps the native Dock on the display you pick
+- **Virtual display boundaries** — lets the cursor cross between displays whose edges don't line up (cursor only; resolution and rendering stay unchanged)
+- **Floating screenshot fix** — shows the floating screenshot thumbnail on the display where you took the capture (macOS often pins it to the primary display)
+
+## Install
+
+### Download
+
+1. Download the app zip from the [v0.1.2 release](https://github.com/whalephisher/mac-seam/releases/tag/v0.1.2) (`Mac.Seam.app.zip`).
+2. Unzip, move **Mac Seam.app** wherever you like (Applications is fine).
+3. Open it. If Gatekeeper blocks it (expected without Apple notarization): right-click the app → **Open** → **Open**.
+4. Grant Accessibility in **System Settings → Privacy & Security → Accessibility**.
+
+### Build from source
+
+Command Line Tools only (Xcode app not required):
 
 ```sh
+git clone https://github.com/whalephisher/mac-seam.git
+cd mac-seam
+
 # once: stable self-signed signing identity
 Scripts/make-dev-cert.sh
 
 # quit any running copy, rebuild, launch
 Scripts/run-app.sh
-
-# build only (no quit/launch)
-Scripts/build-app.sh
 ```
 
-Grant access in System Settings > Privacy & Security > Accessibility.
-
-macOS ties that permission to the app's code signature. Without the dev certificate the build is ad-hoc signed, the signature changes on every build, and the permission silently stops applying (the list still shows Mac Seam as on). If that happens, remove Mac Seam from the list and add it again.
-
-## Checks
+Or build only:
 
 ```sh
-# pure geometry, no permissions
-swift run MacSeamSelfTest engine
-
-# real event tap against a fake layout; needs Accessibility for your terminal, don't touch the mouse
-swift run MacSeamSelfTest live
-
-# real displays: guard holds the Dock, a push moves it (moves your Dock and puts it back)
-swift run MacSeamSelfTest dock
-
-# real displays: needs a built-in display with a monitor above-right of it and a monitor to the left of that one.
-# Uses the stretched layout in memory only, saved settings are not changed
-swift run MacSeamSelfTest boundaries
+Scripts/build-app.sh
+open "build/Mac Seam.app"
 ```
 
-## How it works
+### Accessibility
 
-One session event tap (on its own thread) rewrites pointer positions near display edges and warps the cursor when it needs to move it.
+Grant access in **System Settings → Privacy & Security → Accessibility**.
 
-- **Dock**: macOS moves the Dock when the pointer touches the Dock edge of another display. The tap keeps the pointer 3 pt away from that edge on every display except the locked one. Where another display touches the edge, the way through stays open. To bring the Dock to the chosen display, Mac Seam pushes the pointer against that display's Dock edge once, then puts the pointer back.
-- **Boundaries**: each display gets a virtual rectangle. In the editor you can drag displays to rearrange them and drag edges to extend them, without touching the real macOS arrangement. Displays whose virtual rectangles touch are linked. A layout where displays overlap or some display touches nothing is not applied, so the cursor can't get stranded. Each link between two displays has its own mapping. **Aligned** keeps your position, so displays that really line up behave like one monitor, and where a boundary was stretched past the real display you arrive at the nearest real point. **Proportional** maps the whole edge of one side onto the whole edge of the other by fraction (centre to centre, corner to corner), so a laptop in front of a bigger monitor feels like a scaled copy of it. Several displays along one edge count as one span, so a laptop under two monitors spans both. By default, displays that touch along edges of clearly different lengths (more than 5%) are Proportional, and everything else is Aligned, including links that only exist because a boundary was stretched. Click the label where two displays meet in the editor to override it.
-- **Editor controls**: **Span Neighbors** stretches the selected display’s virtual boundary to meet every neighbour it already touches. **Undo** (⌘Z) reverts the last layout edit, including link choices. **Reset** and **Reset All** clear the boundary, position and link choices for one display or for the whole layout, back to the automatic defaults.
-- Hold Control and Option to bypass everything.
-- **Screenshots**: when Floating Screenshot Fix is on, Mac Seam turns off macOS’s own floating thumbnail (and restores it when you turn the feature off), watches your screenshot save folder, reads `kMDItemScreenCaptureGlobalRect` to find which display was captured, and shows a non-activating preview there. Shortcuts and the save location stay under macOS’s control.
+macOS ties that permission to the app's code signature. Without the dev certificate the build is ad-hoc signed, the signature changes every rebuild, and the permission silently stops applying (the list can still show Mac Seam as on). If that happens, remove Mac Seam from the list and add this build again.
 
-Settings are saved per set of connected displays, so a laptop-only setup and a desk setup don't overwrite each other.
+## Usage
 
-## Licensing notes on prior art
+- Mac Seam lives in the menu bar. Click the icon, or launch the app again, to open Settings.
+- **General:** toggle Dock locking and Floating Screenshot Fix; pick which display holds the Dock.
+- **Boundaries:** enable virtual boundaries, then drag displays and edges in the arrangement editor. Displays that touch are linked. Click the label where two displays meet to switch **Aligned** vs **Proportional** mapping.
+- **Span Neighbors** stretches the selected display's virtual edge to meet every neighbour it already touches. **Undo** (⌘Z) reverts the last edit. **Reset** / **Reset All** restore automatic defaults for one display or the whole layout.
+- Hold **Control + Option** to temporarily bypass Dock locking and boundary warping.
+- Settings are saved per set of connected displays (laptop-only vs desk don't overwrite each other).
 
-No code from other projects is used. DockPin, DockAnchor and DockLock-yihui (MIT), MousePortal by ai-eks (Apache-2.0) and Teleport (open source) use the same general techniques. `darrenoakey/mac-dock-lock` is CC BY-NC 4.0, which is not suitable for reuse here.
+## Development
+
+Build details, self-tests, and how the engine works: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+
+See [CHANGELOG.md](CHANGELOG.md) for version history. Current version: **0.1.2**.
+
+## License
+
+[MIT](LICENSE) © whalephisher
