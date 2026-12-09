@@ -1,5 +1,6 @@
 import AppKit
 import QuartzCore
+import UniformTypeIdentifiers
 
 /// One floating screenshot thumbnail. Stages the file until keep/discard so behaviour matches native macOS.
 ///
@@ -28,6 +29,12 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
     private var content: ThumbnailContentView?
     private var dismissWork: DispatchWorkItem?
+    private var deferredDiscardWork: DispatchWorkItem?
+    /// NSFilePromiseProvider holds its delegate weakly; keep it alive across dismiss.
+    private var activeDragPromiseDelegate: ScreenshotDragPromiseDelegate?
+    /// Remaining linger time when dismissal was paused (hover / menu). Nil means use full `duration`.
+    private var remainingDismissDelay: TimeInterval?
+    private var dismissDeadline: Date?
     private var paused = false
     private var pointerInside = false
     private var closing = false
@@ -64,6 +71,7 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
             onHover: { [weak self] hovering in self?.setHovering(hovering) },
             onClick: { [weak self] in self?.openMarkup() },
             onDragBegan: { [weak self] in self?.pauseDismissal() },
+            onDragPromise: { [weak self] delegate in self?.activeDragPromiseDelegate = delegate },
             onDragEnded: { [weak self] op in self?.handleDragEnded(op) },
             onSwipeSave: { [weak self] in self?.keepAndDismiss(animateRight: true) },
             onContextMenu: { [weak self] view, event in self?.showContextMenu(from: view, event: event) },
@@ -147,6 +155,7 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
     private func discardAndDismiss() {
         guard !closing else { return }
         resolved = true
+        cancelDeferredDiscard()
         PendingScreenshotStore.discard(pendingURL)
         dismissPanel(animated: true, slideRight: false, completion: nil)
     }
@@ -154,6 +163,7 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
     private func commitToSaveDirectory() -> URL? {
         guard !resolved else { return nil }
         resolved = true
+        cancelDeferredDiscard()
         do {
             let dest = try PendingScreenshotStore.commit(
                 pendingURL,
@@ -171,6 +181,7 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
     private func commitToDirectory(_ directory: URL) -> URL? {
         guard !resolved else { return nil }
         resolved = true
+        cancelDeferredDiscard()
         do {
             let dest = try PendingScreenshotStore.commit(
                 pendingURL,
@@ -193,6 +204,7 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
             pb.writeObjects([image])
         }
         resolved = true
+        cancelDeferredDiscard()
         PendingScreenshotStore.discard(pendingURL)
         dismissPanel(animated: true, slideRight: false, completion: nil)
     }
@@ -206,6 +218,7 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
         if operation.contains(.delete) {
             guard !resolved else { return }
             resolved = true
+            cancelDeferredDiscard()
             // Finder/Dock already took the trash request; remove our pending copy if it remains.
             if FileManager.default.fileExists(atPath: pendingURL.path) {
                 PendingScreenshotStore.discard(pendingURL)
@@ -213,25 +226,40 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
             dismissPanel(animated: true, slideRight: false, completion: nil)
             return
         }
-        if operation.contains(.move) {
-            // Dropped into a folder: the file left pending; do not also write to the save location.
+        if operation.contains(.move) || operation != [] {
+            // Drop into Finder or an app. Native dismisses without writing the default save folder.
+            // File promises (and some browsers) still read/copy the pending file after dragEnded,
+            // so recycle only after a short grace period.
             guard !resolved else { return }
             resolved = true
+            scheduleDeferredDiscard()
             dismissPanel(animated: true, slideRight: false, completion: nil)
             return
         }
-        if operation != [] {
-            // Copy into an app: native dismisses and does not write a save-folder file.
-            guard !resolved else { return }
-            resolved = true
-            if FileManager.default.fileExists(atPath: pendingURL.path) {
-                PendingScreenshotStore.discard(pendingURL)
+        // Drag cancelled / rejected: native still dismisses once you pick the thumbnail up.
+        // Linger timer is only for idle reaction time, not for hanging around after a drag.
+        keepAndDismiss(animateRight: false)
+    }
+
+    private func scheduleDeferredDiscard() {
+        deferredDiscardWork?.cancel()
+        let url = pendingURL
+        let work = DispatchWorkItem { [weak self] in
+            if FileManager.default.fileExists(atPath: url.path) {
+                PendingScreenshotStore.discard(url)
             }
-            dismissPanel(animated: true, slideRight: false, completion: nil)
-            return
+            self?.activeDragPromiseDelegate = nil
+            self?.deferredDiscardWork = nil
         }
-        // Drag cancelled.
-        resumeDismissalIfNeeded()
+        deferredDiscardWork = work
+        // Keep the pending file (and promise delegate) until receivers finish copying.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: work)
+    }
+
+    private func cancelDeferredDiscard() {
+        deferredDiscardWork?.cancel()
+        deferredDiscardWork = nil
+        activeDragPromiseDelegate = nil
     }
 
     // MARK: Context menu (measured native order on macOS 27.2.1)
@@ -258,6 +286,7 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
         menu.addItem(menuItem("Close", #selector(menuClose)))
 
         NSMenu.popUpContextMenu(menu, with: event, for: view)
+        // Menu action handlers dismiss themselves. Cancelled menu: resume linger if pointer left.
         resumeDismissalIfNeeded()
     }
 
@@ -365,16 +394,21 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
 
     private func pauseDismissal() {
         paused = true
+        if let deadline = dismissDeadline {
+            remainingDismissDelay = max(0.35, deadline.timeIntervalSinceNow)
+        }
         dismissWork?.cancel()
         dismissWork = nil
+        dismissDeadline = nil
     }
 
     private func resumeDismissalIfNeeded() {
-        // Native stays paused while the pointer is still on the card (e.g. after menu dismiss).
+        // Hover only pauses the linger clock; it is not a consuming interaction.
         if pointerInside {
             paused = true
             dismissWork?.cancel()
             dismissWork = nil
+            dismissDeadline = nil
             return
         }
         paused = false
@@ -384,11 +418,14 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
     private func scheduleDismissal() {
         guard !closing, !paused else { return }
         dismissWork?.cancel()
+        let delay = remainingDismissDelay ?? duration
+        remainingDismissDelay = nil
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated { self?.keepAndDismiss(animateRight: false) }
         }
         dismissWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
+        dismissDeadline = Date().addingTimeInterval(delay)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     private func finish() {
@@ -515,11 +552,51 @@ private final class ThumbnailPanel: NSPanel {
 
 // MARK: - Content view
 
+/// Supplies a real file when the drop target asks for one (browsers and other apps).
+/// Dragging the pending Application Support URL alone fails once that file is recycled.
+private final class ScreenshotDragPromiseDelegate: NSObject, NSFilePromiseProviderDelegate {
+    let sourceURL: URL
+    let fileName: String
+
+    init(sourceURL: URL, fileName: String) {
+        self.sourceURL = sourceURL
+        self.fileName = fileName
+    }
+
+    func filePromiseProvider(_ filePromiseProvider: NSFilePromiseProvider, fileNameForType fileType: String) -> String {
+        fileName
+    }
+
+    func filePromiseProvider(
+        _ filePromiseProvider: NSFilePromiseProvider,
+        writePromiseTo url: URL,
+        completionHandler: @escaping @Sendable (Error?) -> Void
+    ) {
+        let source = sourceURL
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                if FileManager.default.fileExists(atPath: url.path) {
+                    try FileManager.default.removeItem(at: url)
+                }
+                try FileManager.default.copyItem(at: source, to: url)
+                completionHandler(nil)
+            } catch {
+                completionHandler(error)
+            }
+        }
+    }
+
+    func operationQueue(for filePromiseProvider: NSFilePromiseProvider) -> OperationQueue {
+        OperationQueue.main
+    }
+}
+
 private final class ThumbnailContentView: NSView, NSDraggingSource {
     private let imageView = NSImageView()
     private let onHover: (Bool) -> Void
     private let onClick: () -> Void
     private let onDragBegan: () -> Void
+    private let onDragPromise: (ScreenshotDragPromiseDelegate) -> Void
     private let onDragEnded: (NSDragOperation) -> Void
     private let onSwipeSave: () -> Void
     private let onContextMenu: (NSView, NSEvent) -> Void
@@ -535,6 +612,7 @@ private final class ThumbnailContentView: NSView, NSDraggingSource {
         onHover: @escaping (Bool) -> Void,
         onClick: @escaping () -> Void,
         onDragBegan: @escaping () -> Void,
+        onDragPromise: @escaping (ScreenshotDragPromiseDelegate) -> Void,
         onDragEnded: @escaping (NSDragOperation) -> Void,
         onSwipeSave: @escaping () -> Void,
         onContextMenu: @escaping (NSView, NSEvent) -> Void,
@@ -543,6 +621,7 @@ private final class ThumbnailContentView: NSView, NSDraggingSource {
         self.onHover = onHover
         self.onClick = onClick
         self.onDragBegan = onDragBegan
+        self.onDragPromise = onDragPromise
         self.onDragEnded = onDragEnded
         self.onSwipeSave = onSwipeSave
         self.onContextMenu = onContextMenu
@@ -628,7 +707,18 @@ private final class ThumbnailContentView: NSView, NSDraggingSource {
         guard distance >= 4, !dragging else { return }
         dragging = true
         onDragBegan()
-        let item = NSDraggingItem(pasteboardWriter: fileURL as NSURL)
+
+        // File promise: destination gets its own copy. Raw pending URLs break once we recycle,
+        // and many apps cannot reliably upload Application Support paths.
+        let ext = fileURL.pathExtension.lowercased()
+        let utType = UTType(filenameExtension: ext) ?? .png
+        let delegate = ScreenshotDragPromiseDelegate(
+            sourceURL: fileURL,
+            fileName: fileURL.lastPathComponent
+        )
+        onDragPromise(delegate)
+        let provider = NSFilePromiseProvider(fileType: utType.identifier, delegate: delegate)
+        let item = NSDraggingItem(pasteboardWriter: provider)
         item.setDraggingFrame(bounds, contents: imageView.image)
         beginDraggingSession(with: [item], event: event, source: self)
     }
@@ -659,6 +749,19 @@ private final class ThumbnailContentView: NSView, NSDraggingSource {
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
         context == .outsideApplication ? [.copy, .move, .delete] : []
+    }
+
+    func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {
+        // Extra image types for drop targets that want bitmap data instead of a file promise.
+        guard let image = imageView.image else { return }
+        let pb = session.draggingPasteboard
+        if let tiff = image.tiffRepresentation {
+            pb.setData(tiff, forType: .tiff)
+            if let rep = NSBitmapImageRep(data: tiff),
+               let png = rep.representation(using: .png, properties: [:]) {
+                pb.setData(png, forType: .png)
+            }
+        }
     }
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
