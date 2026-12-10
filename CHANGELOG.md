@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-09
+
+### Fixed
+
+- Screenshot thumbnail drag into Chrome, Electron apps, and Finder delivers a readable temp file instead of a broken Application Support path
+- Thumbnail dismisses after drag interaction; linger timer is only for idle reaction time
+- Hover pause resumes the remaining linger time instead of restarting the full timer
+
 ## [0.1.2] - 2026-12-03
 
 ### Changed
