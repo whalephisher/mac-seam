@@ -113,12 +113,52 @@ struct SettingsView: View {
                 ))
 
                 if model.settings.floatingScreenshotFixEnabled {
-                    Stepper(value: Binding(
-                        get: { Int(model.settings.floatingScreenshotDurationSeconds.rounded()) },
-                        set: { model.setFloatingScreenshotDuration(Double($0)) }
-                    ), in: 1...30) {
-                        Text("Thumbnail duration: \(Int(model.settings.floatingScreenshotDurationSeconds.rounded()))s")
+                    LabeledContent("Thumbnail duration") {
+                        HStack(spacing: 6) {
+                            Text("\(Int(model.settings.floatingScreenshotDurationSeconds.rounded()))s")
+                                .monospacedDigit()
+                                .frame(minWidth: 28, alignment: .trailing)
+                            Stepper(
+                                "Thumbnail duration",
+                                value: Binding(
+                                    get: { Int(model.settings.floatingScreenshotDurationSeconds.rounded()) },
+                                    set: { model.setFloatingScreenshotDuration(Double($0)) }
+                                ),
+                                in: 1...30
+                            )
+                            .labelsHidden()
+                        }
                     }
+
+                    Picker(selection: Binding(
+                        get: { model.settings.floatingScreenshotThumbnailPlacement },
+                        set: { model.setFloatingScreenshotThumbnailPlacement($0) }
+                    )) {
+                        ForEach(FloatingScreenshotThumbnailPlacement.allCases) { placement in
+                            Text(placement.title).tag(placement)
+                        }
+                    } label: {
+                        Text("Thumbnail appears on")
+                    }
+
+                    Picker(selection: Binding(
+                        get: { model.screenshotThumbnailTarget?.uuid ?? "" },
+                        set: { uuid in
+                            if let d = model.displays.first(where: { $0.uuid == uuid }) {
+                                model.setFloatingScreenshotThumbnailDisplay(d)
+                            }
+                        }
+                    )) {
+                        ForEach(model.displays) { display in
+                            Text(display.name).tag(display.uuid)
+                        }
+                    } label: {
+                        Text("Display")
+                    }
+                    .disabled(
+                        model.settings.floatingScreenshotThumbnailPlacement != .chosenDisplay
+                            || model.displays.count < 2
+                    )
                 }
             } header: {
                 Text("Screenshots")
@@ -187,7 +227,20 @@ struct SettingsView: View {
     }
 
     private var screenshotFooter: String {
-        "Matches native thumbnail chrome and menu on the capture display. File saves when kept (timeout, swipe right, click, Markup, Close, or Save); Delete and Save to Clipboard discard it. Turns off macOS’s own thumbnail while enabled."
+        let placement: String
+        switch model.settings.floatingScreenshotThumbnailPlacement {
+        case .captureDisplay:
+            placement = "The floating preview shows up on whichever screen you took the screenshot of."
+        case .chosenDisplay:
+            if model.displays.count < 2 {
+                placement = "Pick a display once a second screen is connected; every thumbnail will appear there."
+            } else if let name = model.screenshotThumbnailTarget?.name {
+                placement = "Every thumbnail appears on \(name), no matter which screen you captured."
+            } else {
+                placement = "Every thumbnail appears on the display you pick below, no matter which screen you captured."
+            }
+        }
+        return "\(placement) File saves when kept (timeout, swipe right, click, Markup, Close, or Save); Delete and Save to Clipboard discard it. Turns off macOS’s own thumbnail while enabled."
     }
 
     // MARK: Boundaries

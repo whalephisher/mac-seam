@@ -1,0 +1,24 @@
+---
+description: After code changes, rebuild and relaunch Mac Seam so the user can see them
+alwaysApply: true
+---
+
+# Rebuild and reopen after changes
+
+After any change that affects the running Mac Seam app (Swift sources, resources, scripts that alter the built `.app`), do **not** stop at editing or `swift build` alone.
+
+## Required finish step
+
+1. Run `Scripts/run-app.sh` (quits the running app, release-builds `build/Mac Seam.app`, launches with Settings open).
+2. Request whatever permissions the script needs (full disk / `all` if sandbox blocks quit, codesign, or `open`).
+3. Confirm the script finished and the app launched before ending the turn.
+
+## When to skip
+
+- Docs-only, rules-only, or other changes that do not affect the built app.
+- The user explicitly says not to relaunch.
+
+## Do not
+
+- Tell the user to rebuild or reopen themselves when you can run `Scripts/run-app.sh`.
+- Leave an old Mac Seam process running after app code changes.

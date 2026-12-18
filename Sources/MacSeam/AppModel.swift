@@ -97,6 +97,15 @@ final class AppModel: ObservableObject {
         return displays.first(where: { $0.id == CGMainDisplayID() }) ?? displays.first
     }
 
+    /// Display used when floating screenshot thumbnails are pinned to a chosen screen.
+    var screenshotThumbnailTarget: DisplayInfo? {
+        if let uuid = settings.floatingScreenshotThumbnailDisplayUUID,
+           let d = displays.first(where: { $0.uuid == uuid }) {
+            return d
+        }
+        return displays.first(where: { $0.id == CGMainDisplayID() }) ?? displays.first
+    }
+
     func insets(for display: DisplayInfo) -> Insets {
         settings.profiles[configKey]?.insets[display.uuid] ?? .zero
     }
@@ -191,6 +200,19 @@ final class AppModel: ObservableObject {
         settings.floatingScreenshotDurationSeconds = min(30, max(1, seconds.rounded()))
     }
 
+    func setFloatingScreenshotThumbnailPlacement(_ placement: FloatingScreenshotThumbnailPlacement) {
+        var s = settings
+        s.floatingScreenshotThumbnailPlacement = placement
+        if placement == .chosenDisplay, s.floatingScreenshotThumbnailDisplayUUID == nil {
+            s.floatingScreenshotThumbnailDisplayUUID = screenshotThumbnailTarget?.uuid
+        }
+        settings = s
+    }
+
+    func setFloatingScreenshotThumbnailDisplay(_ display: DisplayInfo) {
+        settings.floatingScreenshotThumbnailDisplayUUID = display.uuid
+    }
+
     /// The layout before the last edit, so a slip of the mouse can be undone.
     @Published private var previousProfile: [String: Profile] = [:]
     var canUndoLayout: Bool { previousProfile[configKey] != nil }
@@ -278,6 +300,8 @@ final class AppModel: ObservableObject {
         floatingScreenshotFix.update(
             enabled: settings.floatingScreenshotFixEnabled,
             duration: settings.floatingScreenshotDurationSeconds,
+            placement: settings.floatingScreenshotThumbnailPlacement,
+            preferredDisplayUUID: settings.floatingScreenshotThumbnailDisplayUUID,
             displays: displays
         )
 
