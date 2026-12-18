@@ -6,7 +6,7 @@ import QuartzCore
 /// Visual constants and menu order are from measured native Screenshot UI on macOS 27.2.1
 /// (see `.local/screenshot-native-reference/`).
 @MainActor
-final class FloatingThumbnailController: NSObject, NSWindowDelegate {
+final class FloatingThumbnailController: NSObject, NSWindowDelegate, NSSharingServicePickerDelegate, NSSharingServiceDelegate {
     /// Outer envelope including the opaque white border (measured native landscape card).
     static let maxOuterWidth: CGFloat = 200
     static let maxOuterHeight: CGFloat = 116
@@ -38,6 +38,9 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
     private var pointerInside = false
     private var closing = false
     private var resolved = false
+    /// Must outlive the context menu; `standardShareMenuItem` alone does not retain the picker.
+    private var sharePicker: NSSharingServicePicker?
+    private var sharingInProgress = false
 
     init(
         pendingURL: URL,
@@ -290,6 +293,11 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
         menu.addItem(.separator())
 
         menu.addItem(menuItem("Show in Finder", #selector(menuShowInFinder)))
+        // Keep a strong picker; `standardShareMenuItem` alone is released when the popup returns.
+        let sharePrototype = NSSharingServicePicker(items: [pendingURL]).standardShareMenuItem
+        let share = menuItem(sharePrototype.title.isEmpty ? "Share…" : sharePrototype.title, #selector(menuShare))
+        if let image = sharePrototype.image { share.image = image }
+        menu.addItem(share)
         menu.addItem(menuItem("Delete", #selector(menuDelete)))
         menu.addItem(.separator())
 
@@ -298,7 +306,9 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
 
         NSMenu.popUpContextMenu(menu, with: event, for: view)
         // Menu action handlers dismiss themselves. Cancelled menu: resume linger if pointer left.
-        resumeDismissalIfNeeded()
+        if !sharingInProgress {
+            resumeDismissalIfNeeded()
+        }
     }
 
     private func menuItem(_ title: String, _ sel: Selector) -> NSMenuItem {
@@ -312,6 +322,62 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
     @objc private func menuSaveClipboard() { copyToClipboardAndDiscard() }
     @objc private func menuShowInFinder() { keepAndDismiss(animateRight: false, then: .reveal) }
     @objc private func menuClose() { keepAndDismiss(animateRight: false) }
+
+    @objc private func menuShare() {
+        guard content != nil else { return }
+        sharingInProgress = true
+        pauseDismissal()
+        let picker = NSSharingServicePicker(items: [pendingURL])
+        picker.delegate = self
+        sharePicker = picker
+        // Present after the context menu finishes tearing down.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let content = self.content, self.sharePicker === picker else { return }
+            picker.show(relativeTo: content.bounds, of: content, preferredEdge: .minY)
+        }
+    }
+
+    // MARK: Sharing
+
+    nonisolated func sharingServicePicker(
+        _ sharingServicePicker: NSSharingServicePicker,
+        didChoose service: NSSharingService?
+    ) {
+        MainActor.assumeIsolated {
+            if service == nil {
+                sharingInProgress = false
+                sharePicker = nil
+                resumeDismissalIfNeeded()
+            }
+        }
+    }
+
+    nonisolated func sharingServicePicker(
+        _ sharingServicePicker: NSSharingServicePicker,
+        delegateFor sharingService: NSSharingService
+    ) -> (any NSSharingServiceDelegate)? {
+        MainActor.assumeIsolated { self }
+    }
+
+    nonisolated func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) {
+        MainActor.assumeIsolated {
+            sharingInProgress = false
+            sharePicker = nil
+            keepAndDismiss(animateRight: false)
+        }
+    }
+
+    nonisolated func sharingService(
+        _ sharingService: NSSharingService,
+        didFailToShareItems items: [Any],
+        error: Error
+    ) {
+        MainActor.assumeIsolated {
+            sharingInProgress = false
+            sharePicker = nil
+            resumeDismissalIfNeeded()
+        }
+    }
 
     @objc private func menuSaveDesktop() {
         let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first ?? saveDirectory
@@ -442,6 +508,8 @@ final class FloatingThumbnailController: NSObject, NSWindowDelegate {
     private func finish() {
         dismissWork?.cancel()
         dismissWork = nil
+        sharePicker = nil
+        sharingInProgress = false
         panel?.delegate = nil
         panel = nil
         content = nil

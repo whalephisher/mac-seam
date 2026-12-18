@@ -10,6 +10,8 @@ final class FloatingScreenshotFix {
     private var enabled = false
     /// Native idle lifetime measures ~5.3–5.9s; settings default is 5.
     private var duration: TimeInterval = 5
+    private var placement: FloatingScreenshotThumbnailPlacement = .captureDisplay
+    private var preferredDisplayUUID: String?
     private var displays: [DisplayInfo] = []
     private var signalSources: [DispatchSourceSignal] = []
     /// Paths we just committed, so the folder watcher does not open a second thumbnail for them.
@@ -26,8 +28,16 @@ final class FloatingScreenshotFix {
         }
     }
 
-    func update(enabled: Bool, duration: TimeInterval, displays: [DisplayInfo]) {
+    func update(
+        enabled: Bool,
+        duration: TimeInterval,
+        placement: FloatingScreenshotThumbnailPlacement,
+        preferredDisplayUUID: String?,
+        displays: [DisplayInfo]
+    ) {
         self.duration = duration
+        self.placement = placement
+        self.preferredDisplayUUID = preferredDisplayUUID
         self.displays = displays
         setEnabled(enabled, duration: duration)
     }
@@ -94,9 +104,10 @@ final class FloatingScreenshotFix {
             return
         }
 
-        let display = ScreenshotMetadata.display(for: captureRect, in: displays)
+        let captureDisplay = ScreenshotMetadata.display(for: captureRect, in: displays)
             ?? displays.first(where: { $0.id == CGMainDisplayID() })
             ?? displays.first
+        let display = thumbnailDisplay(captureDisplay: captureDisplay)
         guard let display else {
             _ = try? PendingScreenshotStore.commit(pending, toDirectory: saveDirectory, preferredName: originalName)
             return
@@ -120,6 +131,22 @@ final class FloatingScreenshotFix {
         )
         thumbnails.append(controller)
         controller.show(on: display, stackIndex: 0)
+    }
+
+    /// Capture display by default; otherwise the user’s chosen display, falling back to primary / capture.
+    private func thumbnailDisplay(captureDisplay: DisplayInfo?) -> DisplayInfo? {
+        switch placement {
+        case .captureDisplay:
+            return captureDisplay
+        case .chosenDisplay:
+            if let uuid = preferredDisplayUUID,
+               let chosen = displays.first(where: { $0.uuid == uuid }) {
+                return chosen
+            }
+            return displays.first(where: { $0.id == CGMainDisplayID() })
+                ?? captureDisplay
+                ?? displays.first
+        }
     }
 
     private func installSignalRestore() {
